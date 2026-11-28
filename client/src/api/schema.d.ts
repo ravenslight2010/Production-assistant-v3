@@ -4099,6 +4099,8 @@ export interface components {
                     sourceRow: number;
                     /** Format: uuid */
                     importRunId: string;
+                    /** @description A1 references of cells whose values came from formulas; managers should eyeball these rows during review. */
+                    formulaCells?: string[];
                 }[];
                 errors: components["schemas"]["ScheduleWorkbookIssue"][];
                 skipped: components["schemas"]["ScheduleWorkbookSkipped"][];

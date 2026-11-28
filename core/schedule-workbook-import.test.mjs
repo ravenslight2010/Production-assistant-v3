@@ -77,7 +77,7 @@ test("dated V1 day blocks preserve per-day rows, notes, and skip reasons", () =>
   assert.match(parsed.errors[0].message, /Brand is missing/u);
 });
 
-test("formula-derived day headers report formula review instead of a missing date", () => {
+test("formula-derived day headers use the cached date and flag the cell for review", () => {
   const serial = Date.UTC(2026, 10, 19) / 86_400_000 + 25_569;
   const sheet = XLSX.utils.aoa_to_sheet([
     ["Monday - Day", serial, "Brand", "Flavor", "Units"],
@@ -92,10 +92,12 @@ test("formula-derived day headers report formula review instead of a missing dat
     XLSX.write(workbook, { type: "buffer", bookType: "xlsx" }),
     { today: "2026-11-18" },
   );
-  assert.equal(parsed.rows.length, 1);
-  assert.equal(parsed.errors.length, 1);
-  assert.match(parsed.errors[0].message, /Formula cells/u);
-  assert.doesNotMatch(parsed.errors[0].message, /no valid day date/u);
+  assert.equal(parsed.rows.length, 2);
+  assert.equal(parsed.errors.length, 0);
+  const tuesday = parsed.rows.find((row) => row.date === "2026-11-20");
+  assert.deepEqual(tuesday.formulaCells, ["B3"]);
+  const monday = parsed.rows.find((row) => row.date === "2026-11-19");
+  assert.equal(monday.formulaCells, undefined);
 });
 
 test("accepts a bounded 101-sheet schedule and rejects sheets beyond the new cap", () => {
@@ -110,7 +112,7 @@ test("accepts a bounded 101-sheet schedule and rejects sheets beyond the new cap
   assert.throws(() => parseScheduleWorkbook(workbookBytes(sheets)), /1–128 worksheets/u);
 });
 
-test("formula-backed values stay review-only and malformed flat sheets report an issue", () => {
+test("formula-backed values import with the cached value and flag the cells; a formula cell without a cached value stays review-only", () => {
   const formulaSheet = XLSX.utils.aoa_to_sheet([
     ["Brand", "Flavor", "Cases Planned", "Notes"],
     ["Oak Street", "Cheese", 24, ""],
@@ -120,8 +122,26 @@ test("formula-backed values stay review-only and malformed flat sheets report an
   XLSX.utils.book_append_sheet(workbook, formulaSheet, "Plan");
   const formulaBytes = XLSX.write(workbook, { type: "buffer", bookType: "xlsx" });
   const formulaResult = parseScheduleWorkbook(formulaBytes, { today: "2026-11-18" });
-  assert.equal(formulaResult.rows.length, 0);
-  assert.match(formulaResult.errors[0].message, /Formula cells/u);
+  assert.equal(formulaResult.rows.length, 1);
+  assert.equal(formulaResult.rows[0].targetCases, 24);
+  assert.deepEqual(formulaResult.rows[0].formulaCells, ["C2"]);
+  assert.equal(formulaResult.errors.length, 0);
+
+  const uncachedSheet = XLSX.utils.aoa_to_sheet([
+    ["Brand", "Flavor", "Cases Planned", "Notes"],
+    ["Oak Street", "Cheese", 24, ""],
+  ]);
+  uncachedSheet.C2 = { t: "n", f: "12+12" };
+  const uncachedWorkbook = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(uncachedWorkbook, uncachedSheet, "Plan");
+  const uncachedResult = parseScheduleWorkbook(
+    XLSX.write(uncachedWorkbook, { type: "buffer", bookType: "xlsx" }),
+    { today: "2026-11-18" },
+  );
+  assert.equal(uncachedResult.rows.length, 1);
+  assert.equal(uncachedResult.rows[0].targetCases, null);
+  assert.deepEqual(uncachedResult.rows[0].formulaCells, ["C2"]);
+  assert.equal(uncachedResult.errors.length, 0);
 
   const unsupported = parseScheduleWorkbook(workbookBytes([["Other", [["Flavor", "Units"], ["Cheese", 10]]]]));
   assert.equal(unsupported.rows.length, 0);

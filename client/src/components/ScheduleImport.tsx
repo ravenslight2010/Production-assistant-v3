@@ -329,7 +329,11 @@ export function ScheduleImport({
       {preview && !canonical ? (
         <div className="mt-5 border-t border-border/70 pt-5">
           <p className="text-sm font-medium">
-            {preview.rows.length} schedule row(s) found · {preview.errors.length} issue(s) · {preview.skipped.length} skipped row(s). Review each date separately.
+            {preview.rows.length} schedule row(s) found · {preview.errors.length} issue(s) · {preview.skipped.length} skipped row(s)
+            {preview.rows.some((row) => (row.formulaCells?.length ?? 0) > 0)
+              ? ` · ${preview.rows.reduce((count, row) => count + (row.formulaCells?.length ?? 0), 0)} formula-derived cell(s) flagged`
+              : ""}
+            . Review each date separately.
           </p>
           {preview.errors.map((issue, index) => (
             <p key={`issue-${index}`} className="mt-3 text-sm text-destructive">
@@ -362,6 +366,9 @@ export function ScheduleImport({
                           <h4 className="text-sm font-semibold">{row.brand}{row.flavor ? ` · ${row.flavor}` : ""}</h4>
                           <span className={`status-pill ${ready ? "status-running" : ""}`}>{ready ? "Ready for review" : "Mapping required"}</span>
                         </div>
+                        {(row.formulaCells?.length ?? 0) > 0 ? (
+                          <p className="mt-1 text-xs text-amber-300" title={row.formulaCells?.join(", ")}>Formula-derived ({row.formulaCells?.length})</p>
+                        ) : null}
                         <p className="mt-1 text-xs leading-5 text-muted-foreground">
                           {row.sheet} · row {row.sourceRow}{typeof sourceCells.brand === "string" ? ` · ${sourceCells.brand}` : ""} · {date}
                         </p>

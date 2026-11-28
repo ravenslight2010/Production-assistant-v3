@@ -62,10 +62,6 @@ function cellAt(sheet, row, column) {
   return sheet[XLSX.utils.encode_cell({ r: row, c: column })];
 }
 
-function formulaPresent(sheet, row, columns) {
-  return columns.some((column) => column >= 0 && typeof cellAt(sheet, row, column)?.f === "string");
-}
-
 function notesFromRow(row, columns, block) {
   if (!block) return text(columns.notes >= 0 ? row[columns.notes] : "");
   const notes = [];
@@ -111,14 +107,18 @@ function parseBlocks(workbook, today) {
       };
       let date = null;
       let dateColumn = -1;
-      let formulaDate = false;
+      let formulaDateRef = null;
       for (let column = 0; column < header.length; column += 1) {
         const cell = cellAt(sheet, index, column);
         const candidate = dateFromCell(header[column]);
         if (typeof cell?.f === "string") {
+          // Real schedules compute the day header with a formula. Import the
+          // cached value and flag the row for manager review instead of
+          // rejecting the whole block.
           if (candidate) {
-            formulaDate = true;
+            date = candidate;
             dateColumn = column;
+            formulaDateRef = XLSX.utils.encode_cell({ r: index, c: column });
           }
           continue;
         }
@@ -147,11 +147,11 @@ function parseBlocks(workbook, today) {
         }
         rowCounter += 1;
         const sourceRow = rowIndex + 1;
-        const formulaColumns = [columns.brand, columns.flavor, columns.units, columns.customer, columns.po, columns.ship];
-        if (formulaPresent(sheet, rowIndex, formulaColumns) || formulaDate) {
-          errors.push({ rowNumber: rowCounter, sheet: sheetName, date, message: "Formula cells need a manager review; cached formula values are not imported." });
-          continue;
-        }
+        const valueColumns = [columns.brand, columns.flavor, columns.units, columns.customer, columns.po, columns.ship];
+        const formulaRefs = valueColumns
+          .filter((column) => column >= 0 && typeof cellAt(sheet, rowIndex, column)?.f === "string")
+          .map((column) => XLSX.utils.encode_cell({ r: rowIndex, c: column }));
+        if (formulaDateRef) formulaRefs.push(formulaDateRef);
         if (!date) {
           errors.push({ rowNumber: rowCounter, sheet: sheetName, message: `“${brand || flavor}” has no valid day date.` });
           continue;
@@ -189,6 +189,7 @@ function parseBlocks(workbook, today) {
             ...(dateColumn >= 0 ? { date: XLSX.utils.encode_cell({ r: index, c: dateColumn }) } : {}),
           },
           sourceRow,
+          ...(formulaRefs.length ? { formulaCells: formulaRefs } : {}),
         });
       }
       index = rowIndex;
@@ -231,10 +232,9 @@ function parseFlat(workbook) {
       errors.push({ rowNumber: index + 1, sheet: sheetName, message: "Brand is missing." });
       continue;
     }
-    if (formulaPresent(sheet, index, [columns.brand, columns.flavor, columns.cases, columns.notes])) {
-      errors.push({ rowNumber: index + 1, sheet: sheetName, message: "Formula cells need a manager review; cached formula values are not imported." });
-      continue;
-    }
+    const flatFormulaRefs = [columns.brand, columns.flavor, columns.cases, columns.notes]
+      .filter((column) => column >= 0 && typeof cellAt(sheet, index, column)?.f === "string")
+      .map((column) => XLSX.utils.encode_cell({ r: index, c: column }));
     const target = parseTarget(row[columns.cases]);
     if (target?.invalid) {
       errors.push({ rowNumber: index + 1, sheet: sheetName, message: "Cases must be a whole number from 1 to 1,000,000." });
@@ -259,6 +259,7 @@ function parseFlat(workbook) {
         targetCases: XLSX.utils.encode_cell({ r: index, c: columns.cases }),
       },
       sourceRow: index + 1,
+      ...(flatFormulaRefs.length ? { formulaCells: flatFormulaRefs } : {}),
     });
   }
   return { rows, errors, skipped, multiDay: false };
