@@ -13,15 +13,16 @@ compatibility check. `check:api-generated` fails the build if the generated
 file drifts.
 
 ## ADR-2026-11-27-3 — Run page lists all runs (scope=all), not active-only
-**Status:** accepted. `scope=active` exists in the API (from `5fe69ae`) but
-the Run page calls `listRuns()` with no scope.
+**Status:** accepted; toggle shipped 2026-11-29. `scope=active` exists in the API (from `5fe69ae`); the Run page calls `listRuns(50, { scope })` behind an All/Active toggle that defaults to All.
 **Why:** the browser integration test asserts completed runs stay visible
 on the Run page (dropdown selection + `completed` badge assertions) —
 that's product contract, not test scaffolding. An active-only list hid
 completed runs and failed the harness. The performance win (version-first
 304 + gzip + backoff) doesn't depend on the narrower scope.
-**Consequence:** if a future All/Active toggle appears, reuse
-`listRuns(limit, { scope: "active" })`; per-scope caches already key on it.
+**Consequence:** the All/Active toggle reuses
+`listRuns(limit, { scope: "active" })`; per-scope caches already key on it,
+and per-scope backoff streaks stay independent. The browser contract test now
+also asserts the toggle: Active hides a completed run, All restores it.
 
 ## ADR-2026-11-27-2 — Adaptive poll backoff in shared pure logic
 **Status:** accepted. `web/runs-list-cadence.mjs` owns the delay math;

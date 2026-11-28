@@ -685,6 +685,16 @@ async function main() {
     assert.equal(await operations.getByRole("button", { name: "End stop", exact: true }).count(), 0);
     await operations.getByText("Close this stop with run completion", { exact: true }).waitFor();
 
+    // Scope toggle (ADR-2026-11-27-3): All remains the default and keeps the
+    // completed run visible; Active only drops it from the list; All restores
+    // it. Other scenarios may leave active runs in the facility, so assert on
+    // this run's presence rather than an empty active list.
+    await page.getByRole("button", { name: "Active only", exact: true }).click();
+    await page.locator('section[aria-labelledby="current-run-heading"]').getByText(runLabel, { exact: true }).waitFor({ state: "hidden" });
+    await page.getByRole("button", { name: "All runs", exact: true }).click();
+    await selectRun(page, createdRun.id, runLabel);
+    await page.locator('section[aria-labelledby="current-run-heading"]').getByText("completed", { exact: true }).waitFor();
+
     for (const viewport of [
       { width: 1280, height: 900 },
       { width: 375, height: 812 },
