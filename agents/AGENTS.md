@@ -151,6 +151,8 @@ V3 workbook imports are deterministic, source-versioned, staged, and explicitly 
 
 ## Memory
 
+- [V1 / V2 / V3 feature guide](memory/version-feature-guide.md) — full side-by-side feature statuses, strongest-version recommendations, pinned source/test links, and setup-to-run flow; mirrored from the V2 structured catalog.
+
 - [V1 importer lessons](memory/v1-importer-lessons.md) — source-family semantics and the boundaries that must not be carried into V3.
 - [Importer test map](memory/importer-test-map.md) — current V3 parser, browser, and database test locations.
 - [V1 profile to V3 runs](memory/v1-profile-to-v3-runs.md) — how reviewed catalog imports feed the V1-style setup concept, schedule plan, and live run snapshot.
