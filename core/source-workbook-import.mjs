@@ -1251,7 +1251,232 @@ function sauceRows(result, sheet) {
   if (!recognized && lines.length === 0) return;
 }
 
+function doughProcedureRows(result, sheet) {
+  const formulas = formulaCells(sheet);
+  let recipeName = "";
+  let titleCell = null;
+  for (let row = 0; row < Math.min(sheet.rows.length, 12); row += 1) {
+    for (let column = 0; column < (sheet.rows[row]?.length ?? 0); column += 1) {
+      const value = firstLine(sheet.rows[row]?.[column]);
+      if (!/\bdough\b/iu.test(value) || /^pizza\s+(?:to\s+)?dough\b/iu.test(value)
+        || value.includes("=") || value.includes(":")
+        || /^lbs\.?$/iu.test(value) || /^\d+\s*[.)]/u.test(value)) continue;
+      recipeName = text(value.replace(/\s+mixing\s+procedure$/iu, "").replace(/\s+procedure$/iu, ""));
+      titleCell = { row, column };
+      break;
+    }
+    if (recipeName) break;
+  }
+  if (!recipeName) return false;
+
+  // Literal ingredient table: a unit header whose key is "lbs" within the
+  // first rows. Amounts live in that column (single-batch) or in the labeled
+  // batch columns to its right (multi-batch, e.g. "2 Bag / 4 Bag / 5 Bag").
+  // Duplicate "LBS" headers and formula per-unit columns are treated as
+  // alternates and preserved for review, mirroring sauceProcedureRows.
+  let table = null;
+  for (let row = 0; row < Math.min(sheet.rows.length, 16) && !table; row += 1) {
+    for (let column = 0; column < Math.min(sheet.rows[row]?.length ?? 0, 10); column += 1) {
+      if (key(sheet.rows[row]?.[column]) !== "lbs") continue;
+      const batches = [];
+      for (let batchColumn = column + 1; batchColumn < (sheet.rows[row]?.length ?? 0); batchColumn += 1) {
+        const label = text(sheet.rows[row]?.[batchColumn]);
+        if (!label || key(label) === "lbs" || numeric(label) !== null) continue;
+        // Revision/date annotations sometimes sit beside the header; they are
+        // not batch columns.
+        if (/\d{1,2}\/\d{1,2}\/\d{2,4}/u.test(label) || /\brev\.?\s*\d+$/iu.test(label)) continue;
+        batches.push({ column: batchColumn, label });
+      }
+      let labelColumn = -1;
+      const labelScanEnd = batches.length ? batches[0].column : column;
+      for (let candidate = 0; candidate < labelScanEnd && labelColumn < 0; candidate += 1) {
+        // Single-batch tables carry the unit label in the amount column, so
+        // labels must live to its left; multi-batch tables often share the
+        // label column with the "LBS." unit header (labels under it).
+        if (candidate === column && !batches.length) continue;
+        for (let probe = row + 1; probe < Math.min(sheet.rows.length, row + 8); probe += 1) {
+          const below = text(sheet.rows[probe]?.[candidate]);
+          if (below && numeric(below) === null) { labelColumn = candidate; break; }
+        }
+      }
+      table = { headerRow: row, unitColumn: column, labelColumn, batches, startRow: row + 1 };
+      break;
+    }
+  }
+
+  // Brand:flavor assignment rows above the table ("Lucia's Craft: Pepperoni &
+  // Jalapeno", "Nob Hill Craft Thick Barley (Argus): Red Hot Chx, Chx Club").
+  // "All" maps to every flavor; commas split flavors, ampersands stay inside
+  // a flavor name. Rows using the v1 "Brand (flavors) = Recipe" format are
+  // left for the guide-list branch below.
+  const assignmentEnd = table ? table.headerRow : sheet.rows.length;
+  const assignments = [];
+  const consumed = new Set();
+  const consume = (row, column) => consumed.add(`${row}:${column}`);
+  if (titleCell) consume(titleCell.row, titleCell.column);
+  for (let row = (titleCell?.row ?? -1) + 1; row < assignmentEnd; row += 1) {
+    // Assignment text may not sit in column A; take the row's first text cell.
+    const firstText = (sheet.rows[row] ?? []).map((cell) => text(cell)).find((cell) => cell);
+    const line = firstText ?? "";
+    if (!line || !line.includes(":") || line.includes("=")
+      || /^\d+\s*[.)]/u.test(line) || /^all ingredients\b/iu.test(line)) continue;
+    const splitAt = line.indexOf(":");
+    const brand = text(line.slice(0, splitAt));
+    const flavorText = text(line.slice(splitAt + 1).replace(/[.]$/u, ""));
+    if (!brand || !/[a-z]/iu.test(brand) || !flavorText
+      || /\brev\.?\s*\d+$/iu.test(brand) || /^\d{1,2}\/\d{1,2}\/\d{2,4}/u.test(brand)) continue;
+    const flavors = /^all$/iu.test(flavorText) ? [""] : splitGuideFlavors(flavorText);
+    if (!flavors.length) continue;
+    assignments.push({ brand, flavors, row });
+    for (let column = 0; column < (sheet.rows[row]?.length ?? 0); column += 1) {
+      if (text(sheet.rows[row]?.[column])) consume(row, column);
+    }
+  }
+
+  const reviewOnly = [];
+  const procedure = [];
+  const review = (row, column, kind, value = sheet.rows[row]?.[column]) => {
+    reviewOnly.push({ source: cellRef(sheet.name, row, column), kind, value: text(value) });
+  };
+  const collectProcedure = () => {
+    for (let index = 0; index < sheet.rows.length; index += 1) {
+      const cells = sheet.rows[index].map((value, column) => {
+        if (!text(value) || consumed.has(`${index}:${column}`)) return null;
+        if (titleCell?.row === index && titleCell.column === column) return null;
+        return { column, value: text(value) };
+      }).filter(Boolean);
+      if (!cells.length) continue;
+      const line = cells.map((cell) => cell.value).join(" ");
+      if (/^(?:\d{1,2}\/\d{1,2}\/\d{2,4}\s*)?(?:rev(?:ision)?\.?\s*\d+)$/iu.test(line)
+        || /^\d{1,2}\/\d{1,2}\/\d{2,4}\s+(?:rev(?:ision)?\.?\s*\d+)$/iu.test(line)) continue;
+      procedure.push({ source: cellRef(sheet.name, index, cells[0].column), text: line.slice(0, 1000) });
+    }
+  };
+
+  if (!table || table.labelColumn < 0) {
+    result.sourceRows += Math.max(1, assignments.length);
+    if (!assignments.length) {
+      unresolved(result, sourceRef(sheet.name, titleCell?.row ?? 0),
+        "No literal LBS ingredient table or brand assignments were recognized in this dough procedure.");
+    }
+    for (const assignment of assignments) {
+      for (const flavor of assignment.flavors) {
+        outputRecord(result, "dough-guides", sheet.name, assignment.row, `${assignment.brand} ${flavor}`,
+          `${FAMILY_LABELS["dough-guides"]}: ${assignment.brand}${flavor ? ` · ${flavor}` : " · all flavors"}`,
+          assignment.brand, flavor, { doughRecipeName: recipeName }, sourceRef(sheet.name, assignment.row),
+          { layout: "assignments-only", reviewOnly, procedure });
+      }
+    }
+    collectProcedure();
+    unresolved(result, sourceRef(sheet.name, titleCell?.row ?? 0),
+      "This dough sheet has no readable literal LBS table; assignments were staged without recipe ingredients and the procedure text remains review-only.");
+    for (const entry of procedure) unresolved(result, entry.source, `Review-only dough procedure text: ${entry.text}`);
+    return true;
+  }
+
+  const amountColumns = table.batches.length
+    ? table.batches.map((batch) => batch.column)
+    : [table.unitColumn];
+  const batchOf = (column) => table.batches.find((batch) => batch.column === column)?.label ?? null;
+  const components = new Map(amountColumns.map((column) => [column, []]));
+  const totals = new Map();
+  let totalRow = -1;
+  let ended = false;
+  for (let row = table.startRow; row < sheet.rows.length && !ended; row += 1) {
+    const label = firstLine(sheet.rows[row]?.[table.labelColumn]);
+    const labelKey = key(label);
+    if (/^total(?:weight)?$/u.test(labelKey)) {
+      totalRow = row;
+      consume(row, table.labelColumn);
+      for (const column of amountColumns) {
+        consume(row, column);
+        if (formulas.has(`${row}:${column}`)) { review(row, column, "formula-total"); continue; }
+        const total = numeric(sheet.rows[row]?.[column]);
+        if (total !== null) totals.set(column, total);
+        else if (text(sheet.rows[row]?.[column])) review(row, column, "nonliteral-total");
+      }
+      ended = true;
+      break;
+    }
+    if (!label) {
+      if ([...components.values()].some((list) => list.length)) ended = true;
+      continue;
+    }
+    if (numeric(label) !== null || /^lbs\.?$/iu.test(label)) {
+      if ([...components.values()].some((list) => list.length)) ended = true;
+      continue;
+    }
+    consume(row, table.labelColumn);
+    let staged = false;
+    for (const column of amountColumns) {
+      const amountText = text(sheet.rows[row]?.[column]);
+      consume(row, column);
+      if (!amountText) continue;
+      if (formulas.has(`${row}:${column}`)) { review(row, column, "formula"); continue; }
+      const amount = numeric(amountText) ?? numericWithParenthetical(amountText);
+      if (amount === null) { review(row, column, "nonliteral-or-missing-lbs"); continue; }
+      components.get(column).push({ ingredient: label, lbs: amount });
+      staged = true;
+    }
+    if (!staged && !amountColumns.some((column) => text(sheet.rows[row]?.[column]))) {
+      // Label-only row inside the table region; treat it as procedure text.
+      continue;
+    }
+    for (let column = 0; column < (sheet.rows[row]?.length ?? 0); column += 1) {
+      if (column === table.labelColumn || amountColumns.includes(column)) continue;
+      if (!text(sheet.rows[row]?.[column])) continue;
+      review(row, column, formulas.has(`${row}:${column}`) ? "alternate-formula-batch" : "alternate-or-annotation");
+    }
+    if (!staged) ended = true;
+  }
+  for (let column = 0; column < (sheet.rows[table.headerRow]?.length ?? 0); column += 1) {
+    if (text(sheet.rows[table.headerRow]?.[column])) consume(table.headerRow, column);
+  }
+  collectProcedure();
+
+  const batchData = amountColumns.map((column) => ({
+    batch: batchOf(column) ?? null,
+    ingredients: components.get(column),
+    ...(totals.has(column) ? { totalLbs: totals.get(column) } : {}),
+  }));
+  const readable = batchData.filter((batch) => batch.ingredients.length);
+  if (!readable.length) {
+    result.sourceRows += 1;
+    unresolved(result, cellRef(sheet.name, table.startRow, table.labelColumn),
+      "The dough table has no readable literal base-batch ingredients; no recipe was staged.");
+    for (const entry of procedure) unresolved(result, entry.source, `Review-only dough procedure text: ${entry.text}`);
+    return true;
+  }
+
+  const values = { doughRecipeName: recipeName };
+  if (table.batches.length) values.doughBatches = readable;
+  else {
+    values.doughIngredients = readable[0].ingredients;
+    if (readable[0].totalLbs !== undefined) values.doughBatchLbs = readable[0].totalLbs;
+  }
+  const source = cellRef(sheet.name, table.startRow, table.labelColumn);
+  const meta = { layout: table.batches.length ? "procedure-batches" : "procedure-lbs", reviewOnly, procedure };
+  if (assignments.length) {
+    for (const assignment of assignments) {
+      for (const flavor of assignment.flavors) {
+        outputRecord(result, "dough-guides", sheet.name, assignment.row, `${assignment.brand} ${flavor}`,
+          `${FAMILY_LABELS["dough-guides"]}: ${assignment.brand}${flavor ? ` · ${flavor}` : " · all flavors"}`,
+          assignment.brand, flavor, { ...values }, sourceRef(sheet.name, assignment.row),
+          meta);
+      }
+    }
+  } else {
+    outputRecord(result, "dough-guides", sheet.name, Math.max(0, table.headerRow), recipeName,
+      `${FAMILY_LABELS["dough-guides"]}: ${recipeName}`, "", "", values, source, meta);
+  }
+  result.sourceRows += Math.max(1, assignments.length);
+  unresolved(result, source,
+    "Mixing steps, notes, formula-derived amounts, alternate columns, and annotations remain review-only where present.");
+  return true;
+}
+
 function doughRows(result, sheet) {
+  if (doughProcedureRows(result, sheet)) return;
   const formula = formulaRows(sheet);
   for (const { row, index } of nonemptyRows(sheet)) {
     const line = text(row[0]);

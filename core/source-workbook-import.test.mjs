@@ -326,6 +326,125 @@ test("parses sauce-guide continuations and exact DOCX paragraphs without applyin
   assert.equal(docx.records[0].record.data.values.sauceOzPerPizza, 3);
 });
 
+test("reads dough procedure workbooks with a literal LBS table, mixer steps, and revision rows", () => {
+  const parsed = parseSourceWorkbook("dough-guides", makeWorkbook([["Sheet1", [
+    ["ALDO'S DOUGH MIXING PROCEDURE", "", "", "04/24/2024 Rev 9"],
+    ["", "", "LBS."],
+    ["ADM WHEAT FLOUR ", "", "200"],
+    ["WATER  ", "", "89"],
+    ["FRESH COMPRESSED YEAST", "", "2"],
+    ["TOTAL WEIGHT", "", "310.50"],
+    ["All Ingredients are to be weighed, not measured in cups"],
+    ["1. SET WATER TO 89 LBS & TEMP TO 115"],
+    ["2. SET MIXER LOW TO 225 TIME, 75 SPIRAL RPM & -8 BOWL RPM"],
+  ]]]), "aldo.xlsx");
+  assert.equal(parsed.records.length, 1);
+  const record = parsed.records[0].record;
+  assert.equal(record.data.brand, "");
+  assert.equal(record.data.flavor, "");
+  assert.deepEqual(record.data.values, {
+    doughRecipeName: "ALDO'S DOUGH",
+    doughIngredients: [
+      { ingredient: "ADM WHEAT FLOUR", lbs: 200 },
+      { ingredient: "WATER", lbs: 89 },
+      { ingredient: "FRESH COMPRESSED YEAST", lbs: 2 },
+    ],
+    doughBatchLbs: 310.5,
+  });
+  assert.match(record.data.values.doughRecipeName, /ALDO/iu);
+  assert.ok(parsed.unresolvedRows.some((row) => /remain review-only/iu.test(row.reason)));
+  assert.ok(parsed.records[0].sourceDetails.procedure.some((entry) => /SET MIXER LOW/iu.test(entry.text)));
+});
+
+test("reads dough procedure assignment rows above the table and stages brand/flavor records with ingredients", () => {
+  const parsed = parseSourceWorkbook("dough-guides", makeWorkbook([["Sheet1", [
+    ["Sriracha DOUGH", "", "", "", "", "", "07/28/2026  Rev. 02"],
+    ["Lucia's Craft: Pepperoni & Jalapeno"],
+    ["", "LBS."],
+    ["ADM WHEAT FLOUR ", "200"],
+    ["SRIRACHA SAUCE", "22"],
+    ["TOTAL", "334.00"],
+  ]]]), "sriracha.xlsx");
+  assert.equal(parsed.records.length, 1);
+  const record = parsed.records[0].record;
+  assert.equal(record.data.brand, "Lucia's Craft");
+  assert.equal(record.data.flavor, "Pepperoni & Jalapeno");
+  assert.equal(record.data.values.doughRecipeName, "Sriracha DOUGH");
+  assert.deepEqual(record.data.values.doughIngredients, [
+    { ingredient: "ADM WHEAT FLOUR", lbs: 200 },
+    { ingredient: "SRIRACHA SAUCE", lbs: 22 },
+  ]);
+  assert.equal(record.data.values.doughBatchLbs, 334);
+});
+
+test("reads multi-batch dough tables with per-batch ingredients and totals", () => {
+  const parsed = parseSourceWorkbook("dough-guides", makeWorkbook([["Sheet1", [
+    ["MALTED BARLEY DOUGH MIXING PROCEDURE", "", "", "", "", "", "7/21/26 Rev. 29"],
+    ["Lowe's Thick Barley (Argus): Buffalo, Meat Lovers"],
+    ["LBS.", "", "2 Bag", "4 Bag", "5 Bag"],
+    ["ADM WHEAT FLOUR ", "", "100", "200", "250"],
+    ["WATER  ", "", "38.7", "77.4", "96.75"],
+    ["TOTAL WEIGHT", "", "161.95", "323.90", "404.88"],
+  ]]]), "barley.xlsx");
+  assert.equal(parsed.records.length, 2);
+  assert.deepEqual(parsed.records.map((entry) => entry.record.data.flavor), ["Buffalo", "Meat Lovers"]);
+  const values = parsed.records[0].record.data.values;
+  assert.equal(values.doughRecipeName, "MALTED BARLEY DOUGH");
+  assert.equal(values.doughBatches.length, 3);
+  assert.deepEqual(values.doughBatches[0], {
+    batch: "2 Bag",
+    ingredients: [
+      { ingredient: "ADM WHEAT FLOUR", lbs: 100 },
+      { ingredient: "WATER", lbs: 38.7 },
+    ],
+    totalLbs: 161.95,
+  });
+  assert.equal(values.doughBatches[2].batch, "5 Bag");
+  assert.equal(values.doughBatches[2].totalLbs, 404.88);
+});
+
+test("stages assignment-only dough sheets without an LBS table and marks the procedure review-only", () => {
+  const parsed = parseSourceWorkbook("dough-guides", makeWorkbook([["Sheet1", [
+    ["CRB DOUGH", "", "", "", "", "", "08/14/2026  Rev. 40"],
+    ["Basha's Original: All"],
+    ["Lowe's CRB: Californian, Grilled Vegetable, Pepperoni"],
+  ]]]), "crb.xlsx");
+  assert.equal(parsed.records.length, 4);
+  assert.deepEqual(parsed.records.map((entry) => `${entry.record.data.brand}|${entry.record.data.flavor}`), [
+    "Basha's Original|",
+    "Lowe's CRB|Californian",
+    "Lowe's CRB|Grilled Vegetable",
+    "Lowe's CRB|Pepperoni",
+  ]);
+  assert.ok(parsed.unresolvedRows.some((row) => /no readable literal LBS table/iu.test(row.reason)));
+});
+
+test("keeps formula-derived dough amounts and duplicate unit columns review-only", () => {
+  const workbook = XLSX.utils.book_new();
+  const sheet = XLSX.utils.aoa_to_sheet([
+    ["MASA DOUGH (EL PRIMO) MIXING PROCEDURE"],
+    ["", "", "LBS.", "", "LBS"],
+    ["ADM WHEAT FLOUR ", "", "200.00", "6.666666667", "200.000"],
+    ["WATER  ", "", "121.00", "4.033333333", "121.000"],
+    ["Total", "", "373.25", "12.44166667", "375.500"],
+  ]);
+  sheet.D3 = { t: "n", f: "C3/30", v: 6.666666666666667, w: "6.666666667" };
+  sheet.D4 = { t: "n", f: "C4/30", v: 4.033333333333333, w: "4.033333333" };
+  XLSX.utils.book_append_sheet(workbook, sheet, "Sheet1");
+  const parsed = parseSourceWorkbook("dough-guides",
+    XLSX.write(workbook, { type: "buffer", bookType: "xlsx" }), "masa.xlsx");
+  assert.equal(parsed.records.length, 1);
+  const values = parsed.records[0].record.data.values;
+  assert.deepEqual(values.doughIngredients, [
+    { ingredient: "ADM WHEAT FLOUR", lbs: 200 },
+    { ingredient: "WATER", lbs: 121 },
+  ]);
+  assert.equal(values.doughBatchLbs, 373.25);
+  const reviewKinds = parsed.records[0].sourceDetails.reviewOnly.map((entry) => entry.kind);
+  assert.ok(reviewKinds.includes("alternate-formula-batch"));
+  assert.ok(reviewKinds.includes("alternate-or-annotation"));
+});
+
 test("reads dough guide column A with nested parentheses and comma-only flavor splitting", () => {
   const parsed = parseSourceWorkbook("dough-guides", makeWorkbook([["Dough", [
     ["Pizza to Dough List"],
