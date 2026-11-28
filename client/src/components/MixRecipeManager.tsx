@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from "react";
-import { ArrowDown, ArrowUp, Plus, Trash2 } from "lucide-react";
+import { AlertTriangle, ArrowDown, ArrowUp, Plus, Trash2 } from "lucide-react";
 import type { MixRecipe, MixRecipeCatalog, MixRecipeCommand } from "../api";
+import { detectMixComponentConflicts, resolveMixByOuncesPerPizza, resolveMixByPoundsPerBatch } from "../../../core/mix-batch-scaling.mjs";
 
 type EditorComponent = MixRecipe["components"][number] & { editorKey: string };
 type RecipeForm = {
@@ -60,6 +61,55 @@ export function MixRecipeManager({ catalog, disabled, canManage, onCommand }: {
       components: current.components.map((component) => component.editorKey === editorKey ? { ...component, ...changes } : component),
     } : current);
   }
+
+  function toScalingInputs(current: RecipeForm) {
+    return {
+      batchSizeLbs: Number(current.batchSizeLbs) || 0,
+      components: current.components.map((component) => ({
+        ingredient: component.ingredientName,
+        ouncesPerPizza: Number(component.ouncesPerPizza) || 0,
+        referencePoundsPerBatch: component.referencePoundsPerBatch === null ? 0 : Number(component.referencePoundsPerBatch) || 0,
+      })),
+    };
+  }
+
+  function resolveByOuncesPerPizza() {
+    setForm((current) => {
+      if (!current) return current;
+      const { batchSizeLbs, components } = toScalingInputs(current);
+      const resolved = resolveMixByOuncesPerPizza(components, batchSizeLbs);
+      return {
+        ...current,
+        components: current.components.map((component, index) => ({
+          ...component,
+          referencePoundsPerBatch: String(resolved[index]?.referencePoundsPerBatch ?? 0),
+        })),
+      };
+    });
+  }
+
+  function resolveByPoundsPerBatch() {
+    setForm((current) => {
+      if (!current) return current;
+      const { batchSizeLbs, components } = toScalingInputs(current);
+      const resolved = resolveMixByPoundsPerBatch(components, batchSizeLbs);
+      return {
+        ...current,
+        batchSizeLbs: String(resolved.batchSizeLbs),
+        components: current.components.map((component, index) => ({
+          ...component,
+          ouncesPerPizza: String(resolved.components[index]?.ouncesPerPizza ?? 0),
+          referencePoundsPerBatch: String(resolved.components[index]?.referencePoundsPerBatch ?? 0),
+        })),
+      };
+    });
+  }
+
+  const batchConflicts = (() => {
+    if (!form) return [];
+    const { batchSizeLbs, components } = toScalingInputs(form);
+    return detectMixComponentConflicts(components, batchSizeLbs);
+  })();
 
   function moveComponent(index: number, direction: -1 | 1) {
     setForm((current) => {
@@ -200,6 +250,38 @@ export function MixRecipeManager({ catalog, disabled, canManage, onCommand }: {
               </div>
             ))}
           </div>
+
+          {batchConflicts.length > 0 ? (
+            <div className="mt-5 rounded-lg border border-amber-500/50 bg-amber-500/10 px-4 py-3" role="alert">
+              <div className="flex items-center gap-2">
+                <AlertTriangle className="h-4 w-4 shrink-0 text-amber-500" />
+                <p className="text-xs font-medium text-amber-700 dark:text-amber-400">
+                  {batchConflicts.length === 1
+                    ? "1 component has mismatched oz/pizza and lb/batch values"
+                    : `${batchConflicts.length} components have mismatched oz/pizza and lb/batch values`}
+                </p>
+              </div>
+              <div className="mt-2 space-y-1.5">
+                {batchConflicts.map((conflict) => (
+                  <p key={conflict.componentIdx} className="rounded bg-background/50 px-2.5 py-1.5 font-mono text-[11px]">
+                    <span className="font-semibold">{conflict.ingredient}</span>{": "}
+                    {conflict.ouncesPerPizza} oz/pizza implies{" "}
+                    {conflict.expectedReferencePoundsPerBatch.toFixed(2)} lb/batch, but{" "}
+                    {conflict.referencePoundsPerBatch} lb/batch is entered.
+                  </p>
+                ))}
+              </div>
+              <div className="mt-3 flex flex-wrap gap-2">
+                <button type="button" className="button-secondary px-3" disabled={readOnly} onClick={resolveByOuncesPerPizza}>
+                  Use oz/pizza → fix all lb/batch values
+                </button>
+                <button type="button" className="button-secondary px-3" disabled={readOnly} onClick={resolveByPoundsPerBatch}>
+                  Use lb/batch → redistribute oz/pizza (and set batch size)
+                </button>
+              </div>
+            </div>
+          ) : null}
+
           <div className="mt-5 flex flex-wrap gap-2">
             <button type="submit" className="button-primary" disabled={readOnly}>{saving ? "Saving…" : form.id ? "Save recipe" : "Create recipe"}</button>
             <button type="button" className="button-secondary" disabled={readOnly} onClick={() => setForm(null)}>Cancel</button>
