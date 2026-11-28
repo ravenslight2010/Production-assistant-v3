@@ -6411,11 +6411,15 @@ components:
           additionalProperties: true
     SetupCatalogStageResponse:
       type: object
-      required: [outcome, importId, revision, family, rowCount, replayed, records]
+      required: [outcome, importId, family, rowCount, replayed]
       properties:
         outcome:
           type: string
-          enum: [staged, applied, undone]
+          enum: [staged, applied, undone, unchanged]
+          description: >-
+            unchanged means the source summary hash matches the newest
+            not-undone import in the same family; no import was inserted.
+            records and revision are only present when a new import was staged.
         importId:
           type: string
           format: uuid
@@ -8263,6 +8267,21 @@ components:
           properties:
             date: { type: string, format: date }
             source: { $ref: "#/components/schemas/ScheduleImportSourceCitation" }
+            mergedFrom:
+              type: array
+              minItems: 1
+              maxItems: 2000
+              description: >-
+                Present when duplicate rows in one upload resolved to this run;
+                lists every contributing source row. Review provenance only —
+                Apply strips it from live plan runs.
+              items:
+                type: object
+                required: [sheet, row]
+                additionalProperties: false
+                properties:
+                  sheet: { type: string, minLength: 1, maxLength: 200 }
+                  row: { type: integer, minimum: 1, maximum: 20000 }
     ScheduleImportDate:
       type: object
       required: [productionDate, status, createdRunCount, updatedRunCount, appliedAt, undoneAt, undoAvailable]
@@ -8325,7 +8344,13 @@ components:
       type: object
       required: [outcome, replayed, import]
       properties:
-        outcome: { type: string, const: staged }
+        outcome:
+          type: string
+          enum: [staged, unchanged]
+          description: >-
+            unchanged means the upload's content hash matches the newest
+            not-undone import in the lineage; import is that prior import and
+            nothing was inserted.
         replayed: { type: boolean }
         import: { $ref: "#/components/schemas/ScheduleImportDetail" }
     ScheduleImportActionRequest:

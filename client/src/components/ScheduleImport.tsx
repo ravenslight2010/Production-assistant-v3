@@ -185,10 +185,16 @@ export function ScheduleImport({
     }
   }
 
-  function updateRow(id: string, changes: Partial<ImportRow>) {
+  // Duplicate order lines share one importRunId (they merge into a single run
+  // at staging), so row edits and DOM identity key on the physical sheet row.
+  function rowKey(row: ImportRow): string {
+    return `${row.sheet}:${row.rowNumber}`;
+  }
+
+  function updateRow(key: string, changes: Partial<ImportRow>) {
     setPreview((current) => current ? {
       ...current,
-      rows: current.rows.map((row) => row.importRunId === id ? { ...row, ...changes } : row),
+      rows: current.rows.map((row) => rowKey(row) === key ? { ...row, ...changes } : row),
     } : current);
   }
 
@@ -361,7 +367,7 @@ export function ScheduleImport({
                       && Number.isSafeInteger(row.targetCases) && (row.targetCases ?? 0) > 0;
                     const sourceCells = row.sourceCells as { brand?: unknown };
                     return (
-                      <article key={row.importRunId} className="py-5" aria-label={`Import review row ${row.rowNumber}`}>
+                      <article key={rowKey(row)} className="py-5" aria-label={`Import review row ${row.rowNumber}`}>
                         <div className="flex flex-wrap items-start justify-between gap-2">
                           <h4 className="text-sm font-semibold">{row.brand}{row.flavor ? ` · ${row.flavor}` : ""}</h4>
                           <span className={`status-pill ${ready ? "status-running" : ""}`}>{ready ? "Ready for review" : "Mapping required"}</span>
@@ -373,50 +379,50 @@ export function ScheduleImport({
                           {row.sheet} · row {row.sourceRow}{typeof sourceCells.brand === "string" ? ` · ${sourceCells.brand}` : ""} · {date}
                         </p>
                         <div className="mt-4 grid gap-4 sm:grid-cols-2">
-                          <label className="text-xs font-medium" htmlFor={`${row.importRunId}-product`}>
+                          <label className="text-xs font-medium" htmlFor={`${rowKey(row)}-product`}>
                             Product · {products.length === 1 ? "one exact name match" : products.length > 1 ? `${products.length} exact matches; choose one` : "choose manually"}
                             <select
-                              id={`${row.importRunId}-product`}
+                              id={`${rowKey(row)}-product`}
                               className="field mt-1.5"
                               value={row.productCode}
                               disabled={!online || disabled || busy}
-                              onChange={(event) => updateRow(row.importRunId, { productCode: event.target.value, productionSetupCode: "" })}
+                              onChange={(event) => updateRow(rowKey(row), { productCode: event.target.value, productionSetupCode: "" })}
                             >
                               <option value="">Choose product</option>
                               {catalog.products.map((item) => <option key={item.code} value={item.code}>{item.name} ({item.code})</option>)}
                             </select>
                           </label>
-                          <label className="text-xs font-medium" htmlFor={`${row.importRunId}-setup`}>
+                          <label className="text-xs font-medium" htmlFor={`${rowKey(row)}-setup`}>
                             Production setup
                             <select
-                              id={`${row.importRunId}-setup`}
+                              id={`${rowKey(row)}-setup`}
                               aria-label={`Production setup for import row ${row.rowNumber}`}
                               className="field mt-1.5"
                               value={row.productionSetupCode}
                               disabled={!online || disabled || busy || !row.productCode}
-                              onChange={(event) => updateRow(row.importRunId, { productionSetupCode: event.target.value })}
+                              onChange={(event) => updateRow(rowKey(row), { productionSetupCode: event.target.value })}
                             >
                               <option value="">Choose production setup</option>
                               {setups.map((item) => <option key={item.code} value={item.code}>{item.name} ({item.code})</option>)}
                             </select>
                           </label>
-                          <label className="text-xs font-medium sm:col-span-2" htmlFor={`${row.importRunId}-template`}>
+                          <label className="text-xs font-medium sm:col-span-2" htmlFor={`${rowKey(row)}-template`}>
                             Run template · {templates.length === 1 ? "one exact name match" : "choose manually"}
                             <select
-                              id={`${row.importRunId}-template`}
+                              id={`${rowKey(row)}-template`}
                               className="field mt-1.5"
                               value={row.runTemplateCode}
                               disabled={!online || disabled || busy}
-                              onChange={(event) => updateRow(row.importRunId, { runTemplateCode: event.target.value })}
+                              onChange={(event) => updateRow(rowKey(row), { runTemplateCode: event.target.value })}
                             >
                               <option value="">Choose run template</option>
                               {catalog.templates.map((item) => <option key={item.code} value={item.code}>{item.name} ({item.code})</option>)}
                             </select>
                           </label>
-                          <label className="text-xs font-medium" htmlFor={`${row.importRunId}-cases`}>
+                          <label className="text-xs font-medium" htmlFor={`${rowKey(row)}-cases`}>
                             Target cases
                             <input
-                              id={`${row.importRunId}-cases`}
+                              id={`${rowKey(row)}-cases`}
                               className="field mt-1.5"
                               type="number"
                               min="1"
@@ -424,19 +430,19 @@ export function ScheduleImport({
                               step="1"
                               value={row.targetCases ?? ""}
                               disabled={!online || disabled || busy}
-                              onChange={(event) => updateRow(row.importRunId, { targetCases: event.target.value ? Number(event.target.value) : null })}
+                              onChange={(event) => updateRow(rowKey(row), { targetCases: event.target.value ? Number(event.target.value) : null })}
                             />
                           </label>
-                          <label className="text-xs font-medium sm:col-span-2" htmlFor={`${row.importRunId}-notes`}>
+                          <label className="text-xs font-medium sm:col-span-2" htmlFor={`${rowKey(row)}-notes`}>
                             Customer, PO, ship-date notes
                             <input
-                              id={`${row.importRunId}-notes`}
+                              id={`${rowKey(row)}-notes`}
                               className="field mt-1.5"
                               type="text"
                               maxLength={500}
                               value={row.notes}
                               disabled={!online || disabled || busy}
-                              onChange={(event) => updateRow(row.importRunId, { notes: event.target.value })}
+                              onChange={(event) => updateRow(rowKey(row), { notes: event.target.value })}
                             />
                           </label>
                         </div>
@@ -480,6 +486,14 @@ export function ScheduleImport({
                     <article key={run.id} className="py-3 text-sm" aria-label={`Canonical run ${run.id}`}>
                       <strong>{run.productCode} · {run.targetCases} cases</strong>
                       <span className="mt-1 block text-xs text-muted-foreground">{run.productionSetupCode} · {run.runTemplateCode}{run.notes ? ` · ${run.notes}` : ""}</span>
+                      {run.mergedFrom ? (
+                        <span
+                          className="mt-1 inline-flex w-fit items-center rounded-full border border-border/70 px-2 py-0.5 text-[11px] text-muted-foreground"
+                          title={run.mergedFrom.map((pin) => `${pin.sheet} row ${pin.row}`).join("; ")}
+                        >
+                          merged from {run.mergedFrom.length} upload rows
+                        </span>
+                      ) : null}
                       <span className="mt-1 block break-all font-mono text-xs text-muted-foreground">{run.source.sheet} row {run.source.row} · {Object.values(run.source.cells).join(" · ")}</span>
                     </article>
                   ))}

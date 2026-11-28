@@ -1177,7 +1177,9 @@ function isScheduleImportDetail(value: unknown): value is ScheduleImportDetail {
     && typeof candidate.source.sha256 === "string" && candidate.source.parserVersion === "v1-schedule-import/1"
     && Array.isArray(candidate.runs) && Array.isArray(candidate.dates)
     && candidate.runs.every((run) => object(run) && typeof run.id === "string" && UUID.test(run.id)
-      && typeof run.date === "string" && object(run.source))
+      && typeof run.date === "string" && object(run.source)
+      && (!run.mergedFrom || (Array.isArray(run.mergedFrom) && run.mergedFrom.every((pin) => object(pin)
+        && typeof pin.sheet === "string" && Number.isSafeInteger(pin.row) && pin.row >= 1))))
     && candidate.dates.every((item) => object(item) && typeof item.productionDate === "string"
       && ["staged", "applied", "undone"].includes(item.status ?? "") && typeof item.undoAvailable === "boolean");
 }
@@ -1201,17 +1203,23 @@ export async function getScheduleImport(importId: string): Promise<ScheduleImpor
   return result.import;
 }
 
-export async function stageScheduleImport(request: ScheduleImportStageRequest): Promise<{ detail: ScheduleImportDetail; replayed: boolean }> {
+export async function stageScheduleImport(
+  request: ScheduleImportStageRequest,
+): Promise<{ detail: ScheduleImportDetail; replayed: boolean; unchanged: boolean }> {
   const result = await unwrap(await client.POST("/api/v3/schedules/imports", {
     params: { header: mutationHeaders() }, body: request,
   }));
-  if (result.outcome !== "staged" || !isScheduleImportDetail(result.import)
-    || result.import.importId !== request.importId.toLowerCase()
-    || result.import.source.sha256 !== request.source.sha256
-    || result.import.source.parserVersion !== request.source.parserVersion) {
-    throw new ApiError("The server did not confirm the canonical schedule import. Retry the same request.", 502);
+  if ((result.outcome === "staged" || result.outcome === "unchanged")
+    && isScheduleImportDetail(result.import)
+    && result.import.source.sha256 === request.source.sha256
+    && result.import.source.parserVersion === request.source.parserVersion
+    && typeof result.replayed === "boolean") {
+    if (result.outcome === "staged" && result.import.importId !== request.importId.toLowerCase()) {
+      throw new ApiError("The server did not confirm the canonical schedule import. Retry the same request.", 502);
+    }
+    return { detail: result.import, replayed: result.replayed, unchanged: result.outcome === "unchanged" };
   }
-  return { detail: result.import, replayed: result.replayed };
+  throw new ApiError("The server did not confirm the canonical schedule import. Retry the same request.", 502);
 }
 
 export async function applyOrUndoScheduleImport(
@@ -1508,11 +1516,21 @@ export async function getSetupCatalogImport(importId: string): Promise<SetupCata
 
 export async function stageSetupCatalogImport(
   request: SetupCatalogStageRequest,
-): Promise<SetupCatalogStageResponse> {
+): Promise<SetupCatalogStageResponse & { unchanged: boolean }> {
   const result = await unwrap(await client.POST("/api/v3/setup-catalog/imports", {
     params: { header: mutationHeaders() },
     body: request,
   }));
+  if (result.outcome === "unchanged") {
+    if (!UUID.test(result.importId) || !SETUP_CATALOG_FAMILIES.includes(result.family)
+      || result.family !== request.family || typeof result.replayed !== "boolean"
+      || !request.sourceSummary || !isSourceImportSummary(result.sourceSummary)
+      || result.sourceSummary.sourceSha256 !== request.sourceSummary.sourceSha256
+      || result.sourceSummary.sourceFamily !== request.sourceSummary.sourceFamily) {
+      throw new ApiError("The server did not confirm the unchanged setup review. Retry the same request.", 502);
+    }
+    return { ...result, unchanged: true };
+  }
   if (result.outcome !== "staged" || !UUID.test(result.importId) || result.revision !== 1
     || !SETUP_CATALOG_FAMILIES.includes(result.family) || result.family !== request.family
     || !Number.isSafeInteger(result.rowCount) || result.rowCount < 1
@@ -1525,7 +1543,7 @@ export async function stageSetupCatalogImport(
       : result.sourceSummary != null)) {
     throw new ApiError("The server did not return a complete staged setup review. Retry the same request.", 502);
   }
-  return result;
+  return { ...result, unchanged: false };
 }
 
 export async function listCombinedSetupReviews(): Promise<CombinedSetupReviewSummary[]> {

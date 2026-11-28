@@ -3005,20 +3005,23 @@ export interface components {
             };
         };
         SetupCatalogStageResponse: {
-            /** @enum {string} */
-            outcome: "staged" | "applied" | "undone";
+            /**
+             * @description unchanged means the source summary hash matches the newest not-undone import in the same family; no import was inserted. records and revision are only present when a new import was staged.
+             * @enum {string}
+             */
+            outcome: "staged" | "applied" | "undone" | "unchanged";
             /** Format: uuid */
             importId: string;
             /**
              * @description Immutable canonical content revision; status transitions do not change it.
              * @constant
              */
-            revision: 1;
+            revision?: 1;
             /** @enum {string} */
             family: "ingredients" | "mixes" | "die-types" | "die-line-defaults" | "production-rules" | "freezer-pull-items" | "run-templates" | "manager-lists" | "aliases";
             rowCount: number;
             replayed: boolean;
-            records: components["schemas"]["SetupCatalogRecord"][];
+            records?: components["schemas"]["SetupCatalogRecord"][];
             sourceSummary?: components["schemas"]["SourceImportSummary"] | null;
         };
         SetupCatalogHistoryItem: {
@@ -4013,6 +4016,11 @@ export interface components {
             /** Format: date */
             date: string;
             source: components["schemas"]["ScheduleImportSourceCitation"];
+            /** @description Present when duplicate rows in one upload resolved to this run; lists every contributing source row. Review provenance only — Apply strips it from live plan runs. */
+            mergedFrom?: {
+                sheet: string;
+                row: number;
+            }[];
         };
         ScheduleImportDate: {
             /** Format: date */
@@ -4054,8 +4062,11 @@ export interface components {
             runs: components["schemas"]["CanonicalScheduleImportRun"][];
         };
         ScheduleImportStageResponse: {
-            /** @constant */
-            outcome: "staged";
+            /**
+             * @description unchanged means the upload's content hash matches the newest not-undone import in the lineage; import is that prior import and nothing was inserted.
+             * @enum {string}
+             */
+            outcome: "staged" | "unchanged";
             replayed: boolean;
             import: components["schemas"]["ScheduleImportDetail"];
         };

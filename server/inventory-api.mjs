@@ -850,6 +850,12 @@ export function createInventoryApi({ pool, authenticate, verifyCsrf, logger = ()
           [...scope, actor, requestId, requestHash, body.family, JSON.stringify(storedRecords), sourceSummary ? JSON.stringify(sourceSummary) : null],
         );
         const staged = resultValue(result);
+        if (staged.outcome === "unchanged") {
+          // A recurring re-upload returns the lineage head without re-staging;
+          // there are no new records to echo back.
+          sendJson(response, 200, staged);
+          return true;
+        }
         sendJson(response, staged.replayed ? 200 : 201, { ...staged, records });
         return true;
       }

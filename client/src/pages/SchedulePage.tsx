@@ -229,7 +229,11 @@ export function SchedulePage({ session, online }: { session: AuthSession; online
         clearPendingScheduleImport(userId);
         setImportPending(null);
         setImportConfirmation(result.detail);
-        setNotice(result.replayed ? "The previous staging request was confirmed; no schedule changed." : "Canonical schedule import staged. No schedule changed.");
+        setNotice(result.replayed
+          ? "The previous staging request was confirmed; no schedule changed."
+          : result.unchanged
+            ? "This exact workbook content was already imported; the existing canonical review is shown. Nothing changed."
+            : "Canonical schedule import staged. No schedule changed.");
         return result.detail;
       }
       const result = await applyOrUndoScheduleImport(pendingRequest.kind, pendingRequest.importId, pendingRequest.request);

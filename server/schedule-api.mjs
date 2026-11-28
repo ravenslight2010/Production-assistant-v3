@@ -225,8 +225,13 @@ function parseWorkbookBody(body) {
       .normalize("NFKC")
       .toLocaleLowerCase("en-US");
     preview.rows = preview.rows.map((row) => {
+      // The run ID is the run's content identity — source workbook, production
+      // date, and the brand/flavor line — so duplicate order lines for the
+      // same product on the same day share one run and the import stager
+      // merges their cases. Re-uploading an edited version of the same
+      // workbook keeps each run's identity, so Apply replaces its own runs.
       const identity = createHash("sha256")
-        .update(`${sourceName}\u0000${row.date ?? "flat"}\u0000${row.sheet}\u0000${row.sourceRow}`)
+        .update(`${sourceName}\u0000${row.date ?? "flat"}\u0000${row.brand ?? ""}\u0000${row.flavor ?? ""}`)
         .digest("hex");
       const idBytes = identity.slice(0, 32).split("");
       idBytes[12] = "5";
@@ -450,7 +455,7 @@ export function createScheduleApi({ pool, authenticate, verifyCsrf, logger = () 
             JSON.stringify(input.source), JSON.stringify(input.runs)],
         });
         const responseBody = result?.rows?.[0]?.result;
-        if (responseBody?.outcome !== "staged" || !responseBody.import) {
+        if (!["staged", "unchanged"].includes(responseBody?.outcome) || !responseBody.import) {
           throw new ScheduleApiError(502, "The schedule import was not confirmed. Retry the same request.");
         }
         sendJson(response, 200, responseBody);

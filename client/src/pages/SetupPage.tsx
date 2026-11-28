@@ -242,13 +242,16 @@ export function SetupPage({ session, online }: { session: AuthSession; online: b
       clearPendingSetupCatalogImport(userId);
       setPending(null);
       clearFile();
-      if (!isMasterEdit && "csv" in request && request.sourceSummary) setConfirmedSourceRequestId(request.requestId);
+      const unchanged = !isMasterEdit && "csv" in request && "unchanged" in result && result.unchanged === true;
+      if (!isMasterEdit && !unchanged && "csv" in request && request.sourceSummary) setConfirmedSourceRequestId(request.requestId);
       const reloaded = await loadCanonical(result.importId, true, isMasterEdit ? "master" : "catalog");
       const stagedDescription = isMasterEdit ? "Typed product capacity edit"
         : "csv" in request ? (request.sourceSummary ? "Reviewed source records" : "CSV") : "Typed edit";
       setNotice(result.replayed
         ? `The previous staging request was confirmed. ${reloaded ? "The canonical setup review has been reloaded." : "Canonical review reload failed; refresh before applying."}`
-        : `${stagedDescription} staged. Review the stored records; no setup values have been applied.${reloaded ? "" : " Canonical review reload failed; refresh before applying."}`);
+        : unchanged
+          ? `This exact workbook content was already imported; its canonical review is shown. Nothing changed.${reloaded ? "" : " Canonical review reload failed; refresh before applying."}`
+          : `${stagedDescription} staged. Review the stored records; no setup values have been applied.${reloaded ? "" : " Canonical review reload failed; refresh before applying."}`);
       return true;
     } catch (cause) {
       const status = cause instanceof ApiError ? cause.status : 0;

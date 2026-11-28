@@ -543,6 +543,133 @@ async function main() {
       return `2-import review pinned (${pins.join(" | ")}); pins frozen while entries track live state`;
     });
 
+    // ---- P7: recurring re-upload — unchanged content skips staging ----------
+    await phase("P7 unchanged re-upload skip", async () => {
+      // Schedule: stage a fresh workbook, then re-stage the exact same content
+      // under new request ids. The second call must report `unchanged` and
+      // return the FIRST import's detail without inserting anything.
+      const serial = (y, m, d) => Date.UTC(y, m - 1, d) / 86_400_000 + 25_569;
+      const rows = [
+        ["Monday - Day", serial(2026, 12, 14), "Brand", "Flavor", "Units", "Customer", "Ship", "PO"],
+        ["", "", "North Shop", "Cheese", 15, "Cafe", "Dec 15", "PO-REC-1"],
+      ];
+      const preview = await api(baseUrl, managerC.session, "POST", "/api/v3/schedules/import-preview", {
+        fileName: "imp-e2e-recurring.xlsx", workbookBase64: workbookBase64([["Plan", rows]]),
+      }, 200);
+      const p = preview.json.preview;
+      assert.equal(p.rows.length, 1);
+      const runs = p.rows.map((row) => ({
+        id: randomUUID(), date: row.date, productCode: "DOUGH-A", productionSetupCode: "LINE-A",
+        runTemplateCode: templateCode, targetCases: row.targetCases, notes: row.notes ?? "",
+        source: { workbook: "imp-e2e-recurring.xlsx", sheet: row.sheet, row: row.sourceRow, cells: row.sourceCells },
+      }));
+      const firstStage = await api(baseUrl, managerC.session, "POST", "/api/v3/schedules/imports", {
+        importId: randomUUID(), requestId: randomUUID(), source: p.source, runs,
+      }, 200);
+      assert.equal(firstStage.json.outcome, "staged");
+      const firstImportId = firstStage.json.import.importId;
+      const listBefore = (await api(baseUrl, managerC.session, "GET", "/api/v3/schedules/imports?limit=100", undefined, 200)).json.imports;
+
+      const reupload = await api(baseUrl, managerC.session, "POST", "/api/v3/schedules/imports", {
+        importId: randomUUID(), requestId: randomUUID(), source: p.source, runs,
+      }, 200);
+      assert.equal(reupload.json.outcome, "unchanged", `re-upload of identical content must skip: ${reupload.text.slice(0, 240)}`);
+      assert.equal(reupload.json.replayed, false);
+      assert.equal(reupload.json.import.importId, firstImportId, "unchanged must return the lineage-head import");
+      assert.equal(reupload.json.import.source.sha256, p.source.sha256);
+      const listAfter = (await api(baseUrl, managerC.session, "GET", "/api/v3/schedules/imports?limit=100", undefined, 200)).json.imports;
+      assert.equal(listAfter.length, listBefore.length, "unchanged skip must not insert an import row");
+
+      // Setup catalog: stage inline CSV records carrying a source summary, then
+      // re-stage identical content — same skip, keyed by sourceSha256 lineage.
+      const headers = setupCatalogCsvTemplates["run-templates"].headers;
+      const csv = [headers, [`${templateCode}-REC`, "Recurring Rec", "ImpE2E", "Classic", JSON.stringify({ sauceOzPerPizza: 4 })]]
+        .map((r) => r.map(csvCell).join(",")).join("\r\n") + "\r\n";
+      const sha = "a".repeat(64);
+      const sourceSummary = {
+        sourceFamily: "spec-sheets", sourceSha256: sha, parserVersion: "v1-source-import/2",
+        sourceRows: 4, importedRows: 1, skippedRows: 0, unresolvedRows: 0,
+      };
+      const sourceRecords = [{
+        code: `${templateCode}-REC`,
+        source: { workbook: "imp-e2e-recurring-spec.xlsx", cell: "A2:F2" },
+        sourceDetails: null,
+      }];
+      const setupFirst = await api(baseUrl, managerC.session, "POST", "/api/v3/setup-catalog/imports", {
+        requestId: randomUUID(), family: "run-templates", csv, sourceSummary, sourceRecords,
+      }, 201);
+      assert.equal(setupFirst.json.outcome, "staged");
+      const setupFirstId = setupFirst.json.importId;
+      const setupReupload = await api(baseUrl, managerC.session, "POST", "/api/v3/setup-catalog/imports", {
+        requestId: randomUUID(), family: "run-templates", csv, sourceSummary, sourceRecords,
+      }, 200);
+      assert.equal(setupReupload.json.outcome, "unchanged", `setup re-stage must skip: ${setupReupload.text.slice(0, 240)}`);
+      assert.equal(setupReupload.json.importId, setupFirstId);
+      assert.equal(setupReupload.json.records, undefined, "unchanged response carries no records payload");
+      return "schedule + setup-catalog re-upload of identical content both skip with the head import";
+    });
+
+    // ---- P8: duplicate rows in one upload merge into one run ---------------
+    await phase("P8 duplicate upload rows merge", async () => {
+      const serial = (y, m, d) => Date.UTC(y, m - 1, d) / 86_400_000 + 25_569;
+      const rows = [
+        ["Monday - Day", serial(2026, 12, 21), "Brand", "Flavor", "Units", "Customer", "Ship", "PO"],
+        ["", "", "North Shop", "Cheese", 20, "Cafe", "Dec 22", "PO-M1"],
+        ["", "", "North Shop", "Cheese", 5, "Cafe", "Dec 22", "PO-M2"],
+        ["", "", "North Shop", "Pep", 7, "", "", "PO-S1"],
+      ];
+      const preview = await api(baseUrl, managerC.session, "POST", "/api/v3/schedules/import-preview", {
+        fileName: "imp-e2e-merge.xlsx", workbookBase64: workbookBase64([["Plan", rows]]),
+      }, 200);
+      const p = preview.json.preview;
+      assert.equal(p.rows.length, 3);
+      const runs = p.rows.map((row) => ({
+        // The preview gives duplicate order lines one shared run ID; staging
+        // merges same-ID rows into a single canonical run.
+        id: row.importRunId, date: row.date, productCode: "DOUGH-A", productionSetupCode: "LINE-A",
+        runTemplateCode: templateCode, targetCases: row.targetCases, notes: row.notes ?? "",
+        source: { workbook: "imp-e2e-merge.xlsx", sheet: row.sheet, row: row.sourceRow, cells: row.sourceCells },
+      }));
+      const staged = await api(baseUrl, managerC.session, "POST", "/api/v3/schedules/imports", {
+        importId: randomUUID(), requestId: randomUUID(), source: p.source, runs,
+      }, 200);
+      assert.equal(staged.json.outcome, "staged");
+      const detail = staged.json.import;
+      assert.equal(detail.runs.length, 2, "two same-key rows must merge into one canonical run");
+      const merged = detail.runs.find((run) => run.mergedFrom);
+      const solo = detail.runs.find((run) => !run.mergedFrom);
+      assert.ok(merged, "merged run must carry mergedFrom provenance");
+      assert.equal(merged.targetCases, 25, "merged targetCases = 20 + 5");
+      assert.equal(merged.mergedFrom.length, 2);
+      assert.deepEqual(merged.mergedFrom.map((pin) => pin.row).sort((a, b) => a - b),
+        [runs[0].source.row, runs[1].source.row].sort((a, b) => a - b),
+        "mergedFrom must pin the exact contributing source rows");
+      assert.ok(solo, "distinct-flavor row must stay its own run");
+      assert.equal(solo.targetCases, 7);
+
+      const before = (await api(baseUrl, managerC.session, "GET", "/api/v3/schedules?date=2026-12-21", undefined, 200)).json.schedule;
+      const apply = await api(baseUrl, managerC.session, "POST", `/api/v3/schedules/imports/${detail.importId}/apply`, {
+        requestId: randomUUID(), date: "2026-12-21", expectedRevision: before.revision,
+      }, 200);
+      assert.equal(apply.json.outcome, "accepted");
+      const after = (await api(baseUrl, managerC.session, "GET", "/api/v3/schedules?date=2026-12-21", undefined, 200)).json.schedule;
+      assert.equal(after.runs.length, 2, "apply creates one run per merged group");
+      const liveMerged = after.runs.find((run) => run.targetCases === 25);
+      assert.ok(liveMerged, "live schedule must contain the merged 25-case run");
+      assert.ok(!("mergedFrom" in liveMerged) || liveMerged.mergedFrom === undefined,
+        "mergedFrom is review provenance only — Apply strips it from live runs");
+      const liveSolo = after.runs.find((run) => run.targetCases === 7);
+      assert.ok(liveSolo, "live schedule must contain the solo 7-case run");
+
+      const undo = await api(baseUrl, managerC.session, "POST", `/api/v3/schedules/imports/${detail.importId}/undo`, {
+        requestId: randomUUID(), date: "2026-12-21", expectedRevision: after.revision,
+      }, 200);
+      assert.equal(undo.json.outcome, "accepted");
+      const clean = (await api(baseUrl, managerC.session, "GET", "/api/v3/schedules?date=2026-12-21", undefined, 200)).json.schedule;
+      assert.equal(clean.runs.length, 0, "teardown undo must leave the date empty");
+      return "dup rows (20+5) merged to one 25-case run with mergedFrom; solo row kept; apply/undo clean";
+    });
+
     const latencies = requestLog.map((r) => r.latencyMs).sort((a, b) => a - b);
     const p50 = latencies[Math.floor(latencies.length * 0.5)] ?? 0;
     const p95 = latencies[Math.floor(latencies.length * 0.95)] ?? 0;

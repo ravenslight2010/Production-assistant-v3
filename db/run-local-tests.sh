@@ -760,6 +760,9 @@ fi
 " >/dev/null
 # Slice: run outcome capture. Safe to re-run (idempotent function replace).
 "${PSQL[@]}" -f "$ROOT/db/0030-run-outcome-command.sql" >/dev/null
+# Recurring-import staging: unchanged re-upload skip + duplicate-row merge.
+# Safe to re-run (idempotent function replace).
+"${PSQL[@]}" -f "$ROOT/db/0031-recurring-import-staging.sql" >/dev/null
 "${PSQL[@]}" -c "
   GRANT EXECUTE ON FUNCTION v3.apply_run_outcome_command(uuid, uuid, uuid, text, text, bigint, integer, numeric) TO v3_api_test;
 " >/dev/null
@@ -920,6 +923,7 @@ fi
 "${PSQL[@]}" -f "$ROOT/db/0028-run-line-timing-command.test.sql"
 "${PSQL[@]}" -f "$ROOT/db/0029-fill-missing-learned-values.test.sql"
 "${PSQL[@]}" -f "$ROOT/db/0030-run-outcome-command.test.sql"
+"${PSQL[@]}" -f "$ROOT/db/0031-recurring-import-staging.test.sql" >/dev/null
 ACCOUNT_FUNCTION_PRIVILEGES="$("${PSQL[@]}" -c "
   SET ROLE v3_api_test;
   SELECT has_function_privilege(current_user,
