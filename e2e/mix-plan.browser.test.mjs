@@ -412,6 +412,22 @@ test("desktop Mix Plan covers staff reads, manager writes, calculations, replay,
   await page.getByRole("status").filter({ hasText: "Mix recipe saved." }).waitFor();
   assert.equal(api.commands.at(-1).body.command.type, "upsert");
   await expect(page.getByRole("article", { name: "Recipe Browser Prep", exact: true })).toBeVisible();
+  await expect(page.getByText(/Permanent deletion is not supported/u)).toBeVisible();
+  await page.getByLabel("Search mix recipes", { exact: true }).fill("not a recipe");
+  await expect(page.getByText("No mix recipes match the current search.", { exact: true })).toBeVisible();
+  await page.getByLabel("Search mix recipes", { exact: true }).fill("Browser Prep");
+  const browserPrep = page.getByRole("article", { name: "Recipe Browser Prep", exact: true });
+  await browserPrep.getByRole("button", { name: "Edit", exact: true }).click();
+  const editForm = page.locator('form[aria-label="Edit mix recipe"]');
+  await editForm.getByLabel("Batch size (lb)", { exact: true }).fill("30");
+  await editForm.getByLabel("Notes", { exact: true }).fill("Updated by manager");
+  await editForm.getByRole("button", { name: "Save recipe", exact: true }).click();
+  await page.getByRole("status").filter({ hasText: "Mix recipe saved." }).waitFor();
+  const editCommand = api.commands.at(-1).body;
+  assert.equal(editCommand.expectedRevision, 1, "editing uses the server-provided recipe revision");
+  assert.equal(editCommand.command.recipe.batchSizeLbs, "30");
+  assert.equal(editCommand.command.recipe.notes, "Updated by manager");
+  await expect(page.getByRole("article", { name: "Recipe Browser Prep", exact: true })).toContainText("30 lb batch");
 
   await page.getByRole("tab", { name: "Daily Mix Plan", exact: true }).click();
   await productCard(page).getByLabel("Already made (lb)", { exact: true }).fill("5");

@@ -36,6 +36,7 @@ export function AppShell({ session, onSessionChange, onSignOut }: {
   onSignOut: () => Promise<void>;
 }) {
   const [view, setView] = useState<View>(initialView);
+  const [mixRecipeFocus, setMixRecipeFocus] = useState(0);
   const [online, setOnline] = useState(navigator.onLine);
   const [signingOut, setSigningOut] = useState(false);
   const [signOutError, setSignOutError] = useState<string | null>(null);
@@ -158,8 +159,11 @@ export function AppShell({ session, onSessionChange, onSignOut }: {
       <main className="app-shell py-6 sm:py-8">
         {activeView === "run" ? <RunPage session={session} online={online} /> : null}
         {activeView === "schedule" ? <SchedulePage session={session} online={online} /> : null}
-        {activeView === "mix" ? <MixPlanPage session={session} online={online} /> : null}
-        {activeView === "setup" ? <SetupPage session={session} online={online} /> : null}
+        {activeView === "mix" ? <MixPlanPage session={session} online={online} recipeFocusSignal={mixRecipeFocus} /> : null}
+        {activeView === "setup" ? <SetupPage session={session} online={online} onOpenMixRecipes={() => {
+          setMixRecipeFocus((current) => current + 1);
+          navigate("mix");
+        }} /> : null}
         {activeView === "inventory" ? <InventoryPage session={session} online={online} /> : null}
         {activeView === "qc" ? <QcPage session={session} online={online} /> : null}
         {activeView === "staff" && canAccessStaff ? <StaffPage session={session} online={online} /> : null}

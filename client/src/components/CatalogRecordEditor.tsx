@@ -15,7 +15,9 @@ import {
   listInventoryProducts,
   listSetupCatalogRecords,
   listSetupMasterRecords,
+  getScheduleCatalog,
   type InventoryProduct,
+  type ScheduleCatalog,
   type SetupCatalogEditRequest,
   type SetupCatalogFamily,
   type SetupCatalogListedRecord,
@@ -147,6 +149,7 @@ type RecordData = Record<string, unknown>;
 type RecipeRow = { ingredient: string; ingredientId?: string; lbs: number };
 type EditorProps = {
   family: SetupCatalogFamily;
+  recipeFocus?: string | null;
   online: boolean;
   disabled: boolean;
   onStage: (request: SetupCatalogEditRequest) => Promise<boolean>;
@@ -229,7 +232,7 @@ function RecipeRowsEditor({ value, onChange, disabled }: {
       <div className="grid gap-3 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_8rem_2.75rem]">
         {field("Ingredient", textInput(row.ingredient, (ingredient) => update(index, { ingredient }), { disabled, required: true }))}
         {field("Ingredient ID (optional)", textInput(row.ingredientId ?? "", (ingredientId) => update(index, { ingredientId: ingredientId || undefined }), { disabled }))}
-        {field("Pounds", numberInput(row.lbs, (lbs) => update(index, { lbs: lbs ?? 0 }), { disabled, required: true }))}
+        {field("Ingredient pounds per batch", numberInput(row.lbs, (lbs) => update(index, { lbs: lbs ?? 0 }), { disabled, required: true }))}
         <button type="button" className="button-secondary mt-6 px-3" aria-label={`Remove recipe ingredient ${index + 1}`} disabled={disabled}
           onClick={() => onChange(rows.filter((_, rowIndex) => rowIndex !== index))}><Trash2 className="h-4 w-4" /></button>
       </div>
@@ -339,15 +342,22 @@ function RecipePresetCollectionEditor({ listKey, value, onChange, disabled }: {
   const visible = entries.filter(([name, recipe]) => !normalizedQuery || [name, recipe.brand, recipe.notes,
     ...(Array.isArray(recipe.flavors) ? recipe.flavors : []),
     ...(Array.isArray(recipe.rows) ? recipe.rows.map((row) => row && typeof row === "object" && !Array.isArray(row) ? (row as RecipeRow).ingredient : "") : []),
+    ...(Array.isArray(recipe.doughballVariants) ? recipe.doughballVariants.flatMap((variant) => variant && typeof variant === "object"
+      ? [(variant as DoughballVariant).label, ...((variant as DoughballVariant).customers ?? []).flatMap((customer) => [customer.brand, customer.flavor])]
+      : []) : []),
   ].some((item) => typeof item === "string" && item.toLocaleLowerCase("en-US").includes(normalizedQuery)));
   const isDough = listKey === "run-calc-dough-recipe-presets";
+  const isSauce = listKey === "run-calc-frontline-recipe-presets";
+  const familyLabel = isDough ? "Dough" : isSauce ? "Sauce" : "Cheese";
   const updateRecipe = (name: string, recipe: Record<string, unknown>) => onChange({ ...recipes, [name]: recipe });
   return <div className="space-y-4">
     {nameError ? <div className="error-banner" role="alert">{nameError}</div> : null}
     <div className="flex flex-col gap-3 rounded-lg border border-border/60 bg-background/30 p-4 sm:flex-row sm:items-end sm:justify-between">
-      <div><p className="text-sm font-semibold">{RECIPE_KIND_LABELS[listKey] ?? "Named recipes"}</p><p className="mt-1 text-xs leading-5 text-muted-foreground">Factory-wide named recipe pool. Editing stages the containing canonical manager-list record with its server fingerprint.</p></div>
+      <div><p className="text-sm font-semibold">{RECIPE_KIND_LABELS[listKey] ?? "Named recipes"}</p><p className="mt-1 text-xs leading-5 text-muted-foreground">Named {familyLabel.toLowerCase()} recipes. Saving stages the canonical manager-list record for Setup review; nothing is applied until a manager explicitly applies it.</p>
+        <p className="mt-2 text-xs leading-5 text-amber-300">Renaming a recipe does not update template fields that refer to its old name. Review exact references in the Recipe workspace and stage template changes separately.</p>
+      </div>
       <label className="block min-w-0 text-xs font-medium sm:w-72">Search named recipes
-        <input className="field mt-1.5 w-full" type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Name, brand, flavor, or ingredient" />
+        <input className="field mt-1.5 w-full" type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Name, variant, brand, flavor, or ingredient" />
       </label>
     </div>
     {query ? <p className="text-xs text-muted-foreground" role="status">Showing {visible.length} of {entries.length} named recipes.</p> : null}
@@ -368,10 +378,10 @@ function RecipePresetCollectionEditor({ listKey, value, onChange, disabled }: {
         </div>
         <div className="grid gap-4 md:grid-cols-2">
           {field("Brand (optional)", textInput(recipe.brand ?? "", (brand) => updateRecipe(recipeName, withOptional(recipe, "brand", brand)), { disabled }))}
-          {field("Doughball weight oz (optional)", numberInput(recipe.doughballWeightOz,
-            (weight) => updateRecipe(recipeName, withOptional(recipe, "doughballWeightOz", weight)), { disabled }))}
-          {field("Doughballs per tray (optional)", numberInput(recipe.doughballsPerTray,
-            (perTray) => updateRecipe(recipeName, withOptional(recipe, "doughballsPerTray", perTray)), { disabled, integer: true }))}
+          {isDough ? field("Doughball weight (oz, optional)", numberInput(recipe.doughballWeightOz,
+            (weight) => updateRecipe(recipeName, withOptional(recipe, "doughballWeightOz", weight)), { disabled })) : null}
+          {isDough ? field("Doughballs per tray (optional)", numberInput(recipe.doughballsPerTray,
+            (perTray) => updateRecipe(recipeName, withOptional(recipe, "doughballsPerTray", perTray)), { disabled, integer: true })) : null}
           <div className="flex flex-wrap items-end gap-5">
             {checkbox("Enabled", recipe.enabled !== false, (enabled) => updateRecipe(recipeName, { ...recipe, enabled }), disabled)}
             {isDough ? checkbox("Premade crust", recipe.isPremadeCrust, (isPremadeCrust) => updateRecipe(recipeName, { ...recipe, isPremadeCrust }), disabled) : null}
@@ -380,7 +390,7 @@ function RecipePresetCollectionEditor({ listKey, value, onChange, disabled }: {
         <div><p className="mb-2 text-xs font-medium">Flavors</p><StringListEditor label="flavor" value={recipe.flavors} disabled={disabled}
           onChange={(flavors) => updateRecipe(recipeName, { ...recipe, flavors })} /></div>
         {field("Notes", textArea(recipe.notes ?? "", (notes) => updateRecipe(recipeName, withOptional(recipe, "notes", notes)), { disabled }))}
-        <div><p className="mb-2 text-xs font-medium">Ingredients and pounds</p><RecipeRowsEditor value={recipe.rows} disabled={disabled}
+        <div><p className="mb-2 text-xs font-medium">Ingredients · pounds per batch</p><p className="mb-3 text-xs text-muted-foreground">Named recipe rows are stored as pounds values. Enter ingredient pounds per batch.</p><RecipeRowsEditor value={recipe.rows} disabled={disabled}
           onChange={(rows) => updateRecipe(recipeName, { ...recipe, rows })} /></div>
         {isDough ? <DoughballVariantsEditor value={recipe.doughballVariants} disabled={disabled}
           onChange={(doughballVariants) => updateRecipe(recipeName, { ...recipe, doughballVariants })} /> : null}
@@ -492,8 +502,9 @@ function RunTemplateValuesEditor({ value, onChange, disabled }: {
   </div>;
 }
 
-function RecordForm({ family, initial, disabled, onStage, onCancel }: {
+function RecordForm({ family, recipeFocus, initial, disabled, onStage, onCancel }: {
   family: SetupCatalogFamily;
+  recipeFocus: string | null;
   initial: ParsedSetupCatalogRecord;
   disabled: boolean;
   onStage: (request: SetupCatalogEditRequest) => Promise<boolean>;
@@ -604,9 +615,9 @@ function RecordForm({ family, initial, disabled, onStage, onCancel }: {
     </div> : null}
 
     {family === "manager-lists" ? <div className="space-y-4">
-      {field("Approved directory", selectInput(draft.code, setupCatalogCsvLimits.directoryKeys, (key) => {
+      {field("Approved directory", selectInput(draft.code, recipeFocus ? [recipeFocus] : setupCatalogCsvLimits.directoryKeys, (key) => {
         setDraft((current) => ({ ...current, code: key, name: key, data: { key, value: defaultManagerValue(key) } }));
-      }, disabled || editing))}
+      }, disabled || editing || Boolean(recipeFocus)))}
       <ManagerValueEditor listKey={draft.code} value={data.value} disabled={disabled} onChange={(value) => setDraft((current) => ({
         ...current, data: { key: current.code, value },
       }))} />
@@ -682,7 +693,18 @@ function emptyRecord(family: SetupCatalogFamily): ParsedSetupCatalogRecord {
   return record!;
 }
 
-export function CatalogRecordEditor({ family, online, disabled, onStage }: EditorProps) {
+function emptyRecipeCollection(listKey: string): ParsedSetupCatalogRecord {
+  const record = emptyRecord("manager-lists");
+  const firstRecipe = { rows: [], enabled: true, ...(listKey === "run-calc-dough-recipe-presets" ? { doughballVariants: [] } : {}) };
+  return {
+    ...record,
+    code: listKey,
+    name: listKey,
+    data: { key: listKey, value: { "Recipe 1": firstRecipe } },
+  };
+}
+
+export function CatalogRecordEditor({ family, recipeFocus = null, online, disabled, onStage }: EditorProps) {
   const [catalogs, setCatalogs] = useState<Partial<Record<SetupCatalogFamily, SetupCatalogListedRecord[]>>>({});
   const [cursors, setCursors] = useState<Partial<Record<SetupCatalogFamily, string | null>>>({});
   const [loading, setLoading] = useState(false);
@@ -691,6 +713,8 @@ export function CatalogRecordEditor({ family, online, disabled, onStage }: Edito
   const [editor, setEditor] = useState<ParsedSetupCatalogRecord | null>(null);
   const [query, setQuery] = useState("");
   const [needsReviewOnly, setNeedsReviewOnly] = useState(false);
+  const [scheduleCatalog, setScheduleCatalog] = useState<ScheduleCatalog | null>(null);
+  const [scheduleCatalogError, setScheduleCatalogError] = useState<string | null>(null);
   const records = useMemo(() => catalogs[family], [catalogs, family]);
   const visibleRecords = useMemo(() => {
     const normalized = query.trim().toLocaleLowerCase("en-US");
@@ -705,6 +729,52 @@ export function CatalogRecordEditor({ family, online, disabled, onStage }: Edito
     });
   }, [records, query, family, needsReviewOnly]);
   const nextCursor = cursors[family];
+  const focusedRecords = useMemo(() => recipeFocus
+    ? (records ?? []).filter((record) => record.code === recipeFocus)
+    : visibleRecords, [records, recipeFocus, visibleRecords]);
+
+  useEffect(() => {
+    let active = true;
+    setScheduleCatalog(null);
+    setScheduleCatalogError(null);
+    if (family !== "manager-lists" || !recipeFocus || !online) return () => { active = false; };
+    void getScheduleCatalog().then((catalog) => {
+      if (active) setScheduleCatalog(catalog);
+    }).catch((cause: unknown) => {
+      if (active) setScheduleCatalogError(cause instanceof Error ? cause.message : "Published recipe references could not be loaded.");
+    });
+    return () => { active = false; };
+  }, [family, recipeFocus, online]);
+
+  const focusedRecipeNames = useMemo(() => {
+    const listRecord = focusedRecords[0];
+    const value = listRecord?.data.value;
+    return value && typeof value === "object" && !Array.isArray(value) ? Object.keys(value as Record<string, unknown>) : [];
+  }, [focusedRecords]);
+  const templateReferences = useMemo(() => {
+    if (!scheduleCatalog || !recipeFocus) return [];
+    const fields = recipeFocus === "run-calc-dough-recipe-presets"
+      ? [{ key: "doughRecipeName", station: "Dough" }]
+      : recipeFocus === "run-calc-frontline-recipe-presets"
+        ? [{ key: "frontlineRecipeName", station: "Sauce" }]
+        : [
+            { key: "app1CheeseRecipeName", station: "Cheese applicator 1" },
+            { key: "app2CheeseRecipeName", station: "Cheese applicator 2" },
+            { key: "app3CheeseRecipeName", station: "Cheese applicator 3" },
+            { key: "app4CheeseRecipeName", station: "Cheese applicator 4" },
+          ];
+    const refs: { recipeName: string; code: string; name: string; brand: string | null; flavor: string | null; station: string }[] = [];
+    for (const template of scheduleCatalog.templates) {
+      const values = template.values as Record<string, unknown>;
+      for (const field of fields) {
+        const recipeName = values[field.key];
+        if (typeof recipeName === "string" && focusedRecipeNames.includes(recipeName)) {
+          refs.push({ recipeName, code: template.code, name: template.name, brand: template.brand, flavor: template.flavor, station: field.station });
+        }
+      }
+    }
+    return refs;
+  }, [scheduleCatalog, recipeFocus, focusedRecipeNames]);
 
   async function load(append = false) {
     if (!online) return;
@@ -738,37 +808,66 @@ export function CatalogRecordEditor({ family, online, disabled, onStage }: Edito
 
   return <section className="panel" aria-labelledby="typed-catalog-heading">
     <div className="panel-heading">
-      <div><p className="eyebrow">Typed catalog editor</p><h2 id="typed-catalog-heading" className="mt-1 text-lg font-semibold">{FAMILY_LABELS[family]}</h2></div>
+      <div><p className="eyebrow">{recipeFocus ? "Recipe workspace · reviewed catalog edit" : "Typed catalog editor"}</p><h2 id="typed-catalog-heading" className="mt-1 text-lg font-semibold">{recipeFocus ? RECIPE_KIND_LABELS[recipeFocus] : FAMILY_LABELS[family]}</h2></div>
       <span className="status-pill">{records?.length ?? 0} loaded</span>
     </div>
-    <p className="mt-3 text-xs leading-5 text-muted-foreground">Create or revise one record with family-specific fields. Every save enters the same staged review, Apply, history, and Undo lifecycle as CSV.</p>
+    <p className="mt-3 text-xs leading-5 text-muted-foreground">{recipeFocus
+      ? "Search and edit this recipe family directly. Save stages the canonical containing record through Setup review; Apply and Undo remain in the existing review workflow."
+      : "Create or revise one record with family-specific fields. Every save enters the same staged review, Apply, history, and Undo lifecycle as CSV."}</p>
     <div className="mt-4 flex flex-wrap gap-3">
-      <button type="button" className="button-primary" disabled={disabled || !online} onClick={() => setEditor(emptyRecord(family))}><Plus className="h-4 w-4" />Create record</button>
+      {!recipeFocus ? <button type="button" className="button-primary" disabled={disabled || !online} onClick={() => setEditor(emptyRecord(family))}><Plus className="h-4 w-4" />Create record</button> : null}
       <button type="button" className="button-secondary" disabled={disabled || !online || loading} onClick={() => void load(false)}><RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />Refresh records</button>
     </div>
     {error ? <div className="error-banner" role="alert">{error}</div> : null}
     {!online && !records ? <p className="mt-4 rounded-lg border border-dashed border-border p-4 text-sm text-muted-foreground">Offline read-only view. Reconnect to load this family; no writes are queued.</p> : null}
     {online && !records && loading ? <p className="mt-4 text-sm text-muted-foreground">Loading canonical records…</p> : null}
-    {records && records.length > 0 ? <div className="mt-4 flex flex-col gap-3 rounded-lg border border-border/60 bg-background/30 p-3 sm:flex-row sm:items-end">
+    {!recipeFocus && records && records.length > 0 ? <div className="mt-4 flex flex-col gap-3 rounded-lg border border-border/60 bg-background/30 p-3 sm:flex-row sm:items-end">
       <label className="block min-w-0 flex-1 text-xs font-medium">Search setup records
         <input className="field mt-1.5 w-full" type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder={family === "manager-lists" ? "Directory, recipe, brand, or ingredient" : "Code, name, or value"} />
       </label>
       {family === "ingredients" ? <div className="min-h-10">{checkbox("Allergen review needed only", needsReviewOnly, setNeedsReviewOnly)}</div> : null}
     </div> : null}
-    {records && records.length === 0 ? <p className="mt-4 rounded-lg border border-dashed border-border p-4 text-sm text-muted-foreground">No canonical {FAMILY_LABELS[family].toLocaleLowerCase("en-US")} records exist.</p> : null}
-    {records && records.length > 0 && visibleRecords.length === 0 ? <p className="mt-4 rounded-lg border border-dashed border-border p-4 text-sm text-muted-foreground">No setup records match the current search and review filter.</p> : null}
+    {!recipeFocus && records && records.length === 0 ? <p className="mt-4 rounded-lg border border-dashed border-border p-4 text-sm text-muted-foreground">No canonical {FAMILY_LABELS[family].toLocaleLowerCase("en-US")} records exist.</p> : null}
+    {records && focusedRecords.length === 0 && !loading && !nextCursor ? <p className="mt-4 rounded-lg border border-dashed border-border p-4 text-sm leading-6 text-muted-foreground">No canonical recipe collection exists for this family. The workspace will not substitute another list or infer a product link.</p> : null}
+    {recipeFocus && records && focusedRecords.length === 0 && nextCursor ? <p className="mt-4 rounded-lg border border-dashed border-border p-4 text-sm leading-6 text-muted-foreground">The selected collection is not in the loaded page. Load the next canonical page to continue searching.</p> : null}
+    {recipeFocus && records && focusedRecords.length === 0 && !nextCursor ? <button type="button" className="button-primary mt-4" disabled={disabled || !online || loading}
+      onClick={() => setEditor(emptyRecipeCollection(recipeFocus))}><Plus className="h-4 w-4" />Create first recipe</button> : null}
     <div className="mt-4 grid gap-3 lg:grid-cols-2">
-      {visibleRecords.map((record) => <article className="rounded-lg border border-border/70 bg-background/40 p-4" key={record.code}>
+      {focusedRecords.map((record) => <article className="rounded-lg border border-border/70 bg-background/40 p-4" key={record.code}>
         <div className="flex min-w-0 items-start justify-between gap-3">
           <div className="min-w-0"><h3 className="break-words text-sm font-semibold">{record.name}</h3><p className="mt-1 break-all font-mono text-xs text-amber-300">{record.code}</p></div>
-          <button type="button" className="button-secondary min-h-9 px-3 py-1.5 text-xs" disabled={disabled || !online}
-            onClick={() => setEditor(record)}><Pencil className="h-4 w-4" />Edit</button>
+          <span className="status-pill">{Array.isArray(record.data.value) ? `${record.data.value.length} names` : `${focusedRecipeNames.length} recipes`}</span>
         </div>
+        {recipeFocus ? <div className="mt-3 flex flex-wrap items-start justify-between gap-3 border-t border-border/60 pt-3">
+          <p className="max-w-xl text-xs leading-5 text-muted-foreground">Versioned named recipe collection. Edits stage as a typed Setup catalog review.</p>
+          <button type="button" className="button-primary min-h-9 px-3 py-1.5 text-xs" disabled={disabled || !online}
+            onClick={() => setEditor(record)}><Pencil className="h-4 w-4" />Edit recipes</button>
+        </div> : <button type="button" className="button-secondary mt-3 min-h-9 px-3 py-1.5 text-xs" disabled={disabled || !online}
+          onClick={() => setEditor(record)}><Pencil className="h-4 w-4" />Edit</button>}
       </article>)}
     </div>
+    {recipeFocus ? <section className="mt-4 rounded-lg border border-border/60 bg-background/30 p-4" aria-label="Published recipe references">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div><p className="text-xs font-semibold">Published template references</p><p className="mt-1 text-xs text-muted-foreground">Exact recipe-name matches in the current server schedule catalog only.</p></div>
+        <span className="status-pill">{scheduleCatalog ? `${templateReferences.length} refs` : scheduleCatalogError ? "Unavailable" : online ? "Loading" : "Offline"}</span>
+      </div>
+      {scheduleCatalogError ? <p className="mt-3 text-xs leading-5 text-amber-300" role="status">{scheduleCatalogError} References are not inferred.</p> : null}
+      {scheduleCatalog && templateReferences.length ? <ul className="mt-3 divide-y divide-border/60">
+        {templateReferences.map((reference) => <li className="flex flex-wrap items-center justify-between gap-2 py-2 text-xs" key={`${reference.recipeName}:${reference.code}:${reference.station}`}>
+          <span className="font-medium">{reference.recipeName}</span><span className="font-mono text-muted-foreground">{reference.code}</span>
+          <span className="text-muted-foreground">{reference.station} · {reference.name}{reference.brand ? ` · ${reference.brand}` : ""}{reference.flavor ? ` / ${reference.flavor}` : ""}</span>
+        </li>)}
+      </ul> : null}
+      {scheduleCatalog && templateReferences.length === 0 ? <p className="mt-3 text-xs leading-5 text-muted-foreground">No exact published run-template reference found for these named recipes.</p> : null}
+      {scheduleCatalog ? <p className="mt-3 border-t border-border/60 pt-3 text-[11px] leading-5 text-muted-foreground">These exact template fields link recipes by name. The recipe records do not store product codes, so product or production-setup ownership is not inferred. Product-linked dough yield is managed as a separate reviewed record below.</p> : null}
+      {scheduleCatalog ? <button type="button" className="button-secondary mt-3 min-h-9 px-3 py-1.5 text-xs"
+        onClick={() => document.getElementById("typed-master-heading")?.scrollIntoView({ behavior: "smooth", block: "start" })}>
+        View separate product-linked dough yield and capacity
+      </button> : null}
+    </section> : null}
     {nextCursor ? <button type="button" className="button-secondary mt-4 w-full" disabled={disabled || !online || loadingMore}
       onClick={() => void load(true)}>{loadingMore ? "Loading…" : "Load next 100 records"}</button> : null}
-    {editor ? <RecordForm key={`${family}:${editor.code}:${(editor as SetupCatalogListedRecord).fingerprint ?? "new"}`} family={family} initial={editor}
+    {editor ? <RecordForm key={`${family}:${editor.code}:${(editor as SetupCatalogListedRecord).fingerprint ?? "new"}`} family={family} recipeFocus={recipeFocus} initial={editor}
       disabled={disabled || !online} onStage={onStage} onCancel={() => setEditor(null)} /> : null}
   </section>;
 }

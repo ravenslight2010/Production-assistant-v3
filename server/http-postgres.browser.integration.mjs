@@ -1175,7 +1175,7 @@ async function main() {
     await recipeEditor.getByLabel("Premade crust", { exact: true }).check();
     await recipeEditor.getByRole("button", { name: "Add recipe ingredient", exact: true }).click();
     await recipeEditor.getByLabel("Ingredient", { exact: true }).fill("Browser recipe flour");
-    await recipeEditor.getByLabel("Pounds", { exact: true }).fill("25");
+    await recipeEditor.getByLabel("Ingredient pounds per batch", { exact: true }).fill("25");
     await recipeEditor.getByRole("button", { name: "Add doughball variant", exact: true }).click();
     await recipeEditor.getByLabel("Variant label", { exact: true }).fill(variantLabel);
     await recipeEditor.getByLabel("Weight oz (optional)", { exact: true }).fill("16");

@@ -49,7 +49,13 @@ export function MixRecipeManager({ catalog, disabled, canManage, onCommand }: {
 }) {
   const [form, setForm] = useState<RecipeForm | null>(null);
   const [saving, setSaving] = useState(false);
+  const [query, setQuery] = useState("");
   const readOnly = disabled || saving;
+  const normalizedQuery = query.trim().toLocaleLowerCase("en-US");
+  const visibleRecipes = catalog.recipes.filter((recipe) => !normalizedQuery || [
+    recipe.name, recipe.productName ?? "", recipe.notes,
+    ...recipe.components.map((component) => component.ingredientName),
+  ].some((value) => value.toLocaleLowerCase("en-US").includes(normalizedQuery)));
 
   function update<Key extends keyof RecipeForm>(key: Key, value: RecipeForm[Key]) {
     setForm((current) => current ? { ...current, [key]: value } : current);
@@ -183,7 +189,12 @@ export function MixRecipeManager({ catalog, disabled, canManage, onCommand }: {
         <div><p className="eyebrow">Recipe master data</p><h2 id="mix-recipes-heading" className="mt-1 text-lg font-semibold">Mix recipes</h2></div>
         {canManage ? <button type="button" className="button-primary" disabled={readOnly || form !== null} onClick={() => setForm(blankForm())}><Plus className="h-4 w-4" />New mix recipe</button> : null}
       </div>
-      <p className="mt-2 text-xs leading-5 text-muted-foreground">Product mixes attach to one stable product. Prep mixes can contribute across products and runs. Component order is retained; recipe changes affect future derivation, not posted history.</p>
+      <p className="mt-2 text-xs leading-5 text-muted-foreground">Product mixes attach to one stable product. Prep mixes can contribute across products and runs. Component order is retained; recipe changes affect future derivation, not posted history. Permanent deletion is not supported; disable or re-enable a recipe instead.</p>
+      <label className="mt-4 block max-w-xl text-xs font-medium" htmlFor="mix-recipe-search">Search mix recipes
+        <input id="mix-recipe-search" className="field mt-1.5" type="search" value={query} disabled={saving}
+          placeholder="Recipe, product, note, or ingredient"
+          onChange={(event) => setQuery(event.target.value)} />
+      </label>
 
       {form ? (
         <form className="mt-5 rounded-xl border border-amber-500/30 bg-background/40 p-4" onSubmit={(event) => void submit(event)} aria-label={form.id ? "Edit mix recipe" : "New mix recipe"}>
@@ -290,7 +301,7 @@ export function MixRecipeManager({ catalog, disabled, canManage, onCommand }: {
       ) : null}
 
       <div className="mt-5 space-y-3">
-        {catalog.recipes.map((recipe) => (
+        {visibleRecipes.map((recipe) => (
           <article key={recipe.id} className="rounded-lg border border-border/60 bg-background/35 p-4" aria-label={`Recipe ${recipe.name}`}>
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div><h3 className="text-sm font-semibold">{recipe.name}</h3><p className="mt-1 text-xs text-muted-foreground">{recipe.kind === "product" ? recipe.productName : "Prep mix"} · {recipe.batchSizeLbs} lb batch · {recipe.daysEarly} days early · Revision {recipe.revision}</p></div>
@@ -305,6 +316,7 @@ export function MixRecipeManager({ catalog, disabled, canManage, onCommand }: {
           </article>
         ))}
         {catalog.recipes.length === 0 ? <p className="rounded-lg border border-dashed border-border p-4 text-sm text-muted-foreground">No mix recipes are configured. An inventory manager can create the first product or prep recipe.</p> : null}
+        {catalog.recipes.length > 0 && visibleRecipes.length === 0 ? <p className="rounded-lg border border-dashed border-border p-4 text-sm text-muted-foreground">No mix recipes match the current search.</p> : null}
       </div>
     </section>
   );

@@ -206,6 +206,15 @@ async function installSetupApi(context, baseUrl, { manager = true, seedSetup2 = 
       });
     }
     if (path === "/api/v3/auth/bootstrap-status" && method === "GET") return json(route, { available: false });
+    if (path === "/api/v3/schedules/catalog" && method === "GET") return json(route, {
+      products: [{ code: "PIZZA", name: "Browser Pizza", productionSetups: [{ code: "LINE", name: "Browser Line" }] }],
+      templates: [{
+        code: "TEMPLATE-HOUSE", name: "House template", brand: "Browser Brand", flavor: "Plain",
+        values: { doughRecipeName: "House Dough" },
+      }],
+      productionStartTime: "08:00",
+      timeZone: "America/Chicago",
+    });
     if (path === "/api/v3/imports" && method === "GET") {
       assert.equal(url.searchParams.get("limit"), "50");
       return json(route, { imports: [...masterImports.values()].map((item) => {
@@ -834,10 +843,12 @@ test("named recipe variants stage canonically and legacy allergens require expli
   const errors = [];
   page.on("pageerror", (error) => errors.push(error.message));
   await page.goto(`${baseUrl}/#setup`);
-  await page.locator("#setup-catalog-family").selectOption("manager-lists");
-  const catalog = page.getByRole("region", { name: "Named recipes and directories", exact: true });
+  await page.getByRole("button", { name: /Dough recipes/u }).click();
+  const catalog = page.getByRole("region", { name: "Dough recipes", exact: true });
   await catalog.getByText("run-calc-dough-recipe-presets", { exact: true }).first().waitFor();
-  await catalog.getByRole("button", { name: "Edit", exact: true }).click();
+  await catalog.getByText("TEMPLATE-HOUSE", { exact: true }).waitFor();
+  await catalog.getByRole("button", { name: "Edit recipes", exact: true }).click();
+  await page.getByText(/Renaming a recipe does not update template fields/u).waitFor();
   await page.getByLabel("Search named recipes", { exact: true }).fill("missing recipe");
   await page.getByText("No named recipes match this search.", { exact: true }).waitFor();
   await page.getByLabel("Search named recipes", { exact: true }).fill("House");
@@ -850,6 +861,8 @@ test("named recipe variants stage canonically and legacy allergens require expli
   await recipe.getByRole("button", { name: "Add customer pairing", exact: true }).nth(1).click();
   await recipe.getByLabel("Brand", { exact: true }).last().fill("Second Brand");
   await recipe.getByLabel("Flavor", { exact: true }).last().fill("Supreme");
+  await page.getByLabel("Search named recipes", { exact: true }).fill("Large 16");
+  await expect(recipe).toBeVisible();
   await page.getByRole("button", { name: "Stage typed edit", exact: true }).click();
   const review = page.getByRole("region", { name: "Setup import review", exact: true });
   await review.getByLabel("Values for run-calc-dough-recipe-presets", { exact: true }).waitFor();
@@ -874,6 +887,40 @@ test("named recipe variants stage canonically and legacy allergens require expli
   await page.getByLabel("wheat", { exact: true }).check();
   await page.getByLabel("Allergen mapping reviewed", { exact: true }).check();
   await ingredients.getByRole("button", { name: "Cancel", exact: true }).click();
+  assert.deepEqual(errors, []);
+  await context.close();
+});
+
+test("recipe workspace can create a missing family without exposing unsupported dough fields", { timeout: 90_000 }, async (t) => {
+  const baseUrl = await serveDist(t);
+  const context = await openBrowser(t);
+  const api = await installSetupApi(context, baseUrl);
+  const page = await context.newPage();
+  const errors = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  await page.goto(`${baseUrl}/#setup`);
+  await page.getByRole("button", { name: /Sauce recipes/u }).click();
+  const catalog = page.getByRole("region", { name: "Sauce recipes", exact: true });
+  await catalog.getByRole("button", { name: "Create first recipe", exact: true }).click();
+  await catalog.getByRole("combobox").waitFor();
+  const recipe = catalog.getByRole("article", { name: "Named recipe 1", exact: true });
+  await recipe.getByLabel("Recipe name", { exact: true }).fill("First Sauce");
+  await expect(recipe.getByLabel("Doughball weight (oz, optional)", { exact: true })).toHaveCount(0);
+  await expect(recipe.getByLabel("Doughballs per tray (optional)", { exact: true })).toHaveCount(0);
+  await expect(recipe.getByLabel("Premade crust", { exact: true })).toHaveCount(0);
+  await recipe.getByRole("button", { name: "Add recipe ingredient", exact: true }).click();
+  await recipe.getByLabel("Ingredient", { exact: true }).fill("Tomato");
+  await recipe.getByLabel("Ingredient pounds per batch", { exact: true }).fill("18");
+  await page.getByRole("button", { name: "Stage typed edit", exact: true }).click();
+  const review = page.getByRole("region", { name: "Setup import review", exact: true });
+  await review.getByLabel("Values for run-calc-frontline-recipe-presets", { exact: true }).waitFor();
+  assert.match(await review.getByLabel("Values for run-calc-frontline-recipe-presets", { exact: true }).textContent(), /First Sauce/u);
+  await review.getByRole("button", { name: "Apply reviewed import", exact: true }).click();
+  await page.getByText(/1 setup rows created and 0 updated\. Canonical history reloaded\./u).waitFor();
+  const applied = api.appliedRecords.get("run-calc-frontline-recipe-presets");
+  assert.equal(applied.data.value["First Sauce"].rows[0].lbs, 18);
+  assert.equal("doughballWeightOz" in applied.data.value["First Sauce"], false);
+  assert.deepEqual(api.writes.filter((write) => write.includes("/setup-catalog/edits")).length, 1);
   assert.deepEqual(errors, []);
   await context.close();
 });
