@@ -768,8 +768,28 @@ fi
 # Slice 2-3 migrations and transaction tests are both safe to re-run.
 "${PSQL[@]}" -f "$ROOT/db/0026-qc-run-verification.sql" >/dev/null
 "${PSQL[@]}" -f "$ROOT/db/0032-qc-advisory-references.sql" >/dev/null
+# Supported previous-boundary rehearsal: schema 0032 state and an unresolved
+# command receipt must survive the 0033 upgrade and repeated migration.
+"${PSQL[@]}" -c "
+  INSERT INTO v3.production_schedules (
+    facility_id, production_date, revision, plan, time_zone, updated_by, updated_at
+  )
+  SELECT facility_id, DATE '2035-01-05', 4,
+    '{\"productionStartTime\":\"05:45\",\"runs\":[],\"breaks\":[{\"slot\":1,\"enabled\":true,\"runId\":null},{\"slot\":2,\"enabled\":false,\"runId\":null},{\"slot\":3,\"enabled\":false,\"runId\":null}]}'::jsonb,
+    'America/Chicago', '89000000-0000-4000-8000-000000000001',
+    TIMESTAMPTZ '2026-01-02T03:04:05Z'
+  FROM v3.facility_scope WHERE singleton;
+  INSERT INTO v3.production_schedule_receipts (
+    facility_id, actor_id, request_id, request_hash, response, created_at
+  )
+  SELECT facility_id, '89000000-0000-4000-8000-000000000001',
+    'schema-0032-reconnect', repeat('a', 64), '{\"outcome\":\"accepted\"}'::jsonb,
+    TIMESTAMPTZ '2026-01-02T03:04:05Z'
+  FROM v3.facility_scope WHERE singleton;
+" >/dev/null
 # Schedule QA + reorder: catalog allergen/die exposure + display reorder command.
 # Safe to re-run (idempotent function replace).
+"${PSQL[@]}" -f "$ROOT/db/0033-schedule-qa-and-reorder.sql" >/dev/null
 "${PSQL[@]}" -f "$ROOT/db/0033-schedule-qa-and-reorder.sql" >/dev/null
 "${PSQL[@]}" -c "
   GRANT EXECUTE ON FUNCTION v3.apply_production_schedule_command(uuid, uuid, date, text, text, bigint, jsonb) TO v3_api_test;
@@ -787,7 +807,7 @@ fi
   GRANT EXECUTE ON FUNCTION v3.create_staff_account(uuid, text, text, text, text, text) TO v3_api_test;
   GRANT EXECUTE ON FUNCTION v3.update_staff_account(uuid, uuid, boolean, text, bigint, text, text) TO v3_api_test;
   GRANT EXECUTE ON FUNCTION v3.create_staff_invitation(uuid, text, text, text, text) TO v3_api_test;
-  GRANT EXECUTE ON FUNCTION v3.list_staff_invitations(uuid) TO v3_api_test;
+  GRANT EXECUTE ON FUNCTION v3.list_staff_invitations(uuid, integer) TO v3_api_test;
   GRANT EXECUTE ON FUNCTION v3.revoke_staff_invitation(uuid, uuid, bigint, text, text) TO v3_api_test;
   GRANT EXECUTE ON FUNCTION v3.accept_staff_invitation(text, text, text, text, text) TO v3_api_test;
   GRANT EXECUTE ON FUNCTION v3.request_password_reset(text, text, text) TO v3_api_test;
@@ -943,6 +963,7 @@ fi
 "${PSQL[@]}" -f "$ROOT/db/0026-qc-run-verification.test.sql"
 "${PSQL[@]}" -f "$ROOT/db/0032-qc-advisory-references.test.sql"
 "${PSQL[@]}" -f "$ROOT/db/0033-schedule-qa-and-reorder.test.sql" >/dev/null
+"${PSQL[@]}" -f "$ROOT/db/supported-upgrade-rehearsal.test.sql"
 ACCOUNT_FUNCTION_PRIVILEGES="$("${PSQL[@]}" -c "
   SET ROLE v3_api_test;
   SELECT has_function_privilege(current_user,
@@ -1210,6 +1231,7 @@ printf 'V3 run-to-inventory snapshot, shortage, and retry checks passed.\n'
 printf 'Restricted API run/inventory command grants passed: %s\n' "$INVENTORY_COMPLETION_PRIVILEGES"
 printf 'Synthetic setup family count, identity, replay, rollback, undo, and facility-scope checks passed.\n'
 printf 'Synthetic V1-to-V3 setup and staff transfer rehearsal passed.\n'
+printf 'Schema 0032 to 0033 state preservation, repeat migration, and restricted-role reconnect replay passed.\n'
 printf 'Account lifecycle function grants passed: %s\n' "$ACCOUNT_FUNCTION_PRIVILEGES"
 printf 'Concurrent invitation acceptance passed: %s (%s)\n' "$INVITATION_RACE_RESULTS" "$INVITATION_RACE_STATE"
 printf 'Runtime function grants and full importer gauntlet passed.\n'
