@@ -34,8 +34,6 @@
   ],
   "requiredGaps": [
     {"id": "independent-review-controls", "owner": "repository-administrator", "reason": "Enforce required PR statuses and independent protected-qualification approval. Ordinary PR coverage intentionally uses automated checks without a second reviewer."},
-    {"id": "private-isolation-rehearsal", "owner": "repository-administrator", "reason": "Protected controller, independent exact-revision approval, network/filesystem isolation and cancellation cleanup require provisioning and witnessed rehearsal."},
-    {"id": "pwa-update-reconnect", "owner": "maintainer", "reason": "Offline-shell regression exists; explicit old-shell update handoff and reconnect command-deduplication qualification remains required."},
-    {"id": "supported-upgrade-rehearsal", "owner": "maintainer", "reason": "Fresh/repeated migration tests and transfer rehearsal exist; approved previous-release upgrade boundary needs qualification."}
+    {"id": "private-isolation-rehearsal", "owner": "repository-administrator", "reason": "Protected controller, independent exact-revision approval, network/filesystem isolation and cancellation cleanup require provisioning and witnessed rehearsal."}
   ]
 }

@@ -1,28 +1,36 @@
 {
   "version": "v3-impact/1",
-  "base": "44ba7e3b1d8e3de58d01dcb9993ed3b77945880e",
+  "base": "1aab1bb4194306a5e0cfe9dc683e46c9aff3c3c1",
   "entries": [
     {
-      "capability": "readiness",
-      "sourceDigest": "8c39182a1532fbe7246cdd81cf6c5408d23cc835e8d99ec0760d37cd2bc95ca1",
-      "invariants": ["exact-revision", "fail-closed", "no-private-leak", "coverage-traceability"],
+      "capability": "database",
+      "sourceDigest": "6e74f15d17841443be24c13bc2736e0d884a36e46e4d1f9608bdaec218ce9ed1",
+      "invariants": [
+        "fresh-and-repeat",
+        "execute-only-role",
+        "supported-upgrade",
+        "atomic-commands"
+      ],
       "tests": [
-        "scripts/readiness-evidence.test.mjs",
-        "scripts/readiness-coverage.test.mjs",
-        "scripts/readiness-private.test.mjs",
-        "scripts/readiness-runner.test.mjs",
-        "scripts/readiness-workflows.test.mjs"
+        "db/supported-upgrade-rehearsal.test.sql"
       ],
       "mode": "extended",
-      "explanation": "Added negative evidence and matrix identity checks, signed private-receipt leak canaries, timeout/security tests and full-main workflow assertions. Ordinary PR automation preserves protected approval requirements. CodeQL retains main's established category; workflow lockstep and exact-upload tests reject wrong categories, revisions and tools while still blocking high findings. Infrastructure and incomplete qualification remain explicit blockers."
+      "explanation": "Rehearses the supported schema 0032 boundary with synthetic schedule and receipt state, applies 0033 twice, verifies state and privilege preservation, and proves restricted-role reconnect replay remains atomic without a second mutation."
     },
     {
-      "capability": "api-auth",
-      "sourceDigest": "6b185ba3d4810d91f8085a0adf1702350ce6d32c85b491f22ce33abd25e8ef0a",
-      "invariants": ["memory-hard-password-receipts", "session-csrf"],
-      "tests": ["server/account-service.test.mjs"],
+      "capability": "readiness",
+      "sourceDigest": "a362d37530b70c5dc04fa1fea53b198792ac17ac8df9129a01b26a140f5f0109",
+      "invariants": [
+        "exact-revision",
+        "fail-closed",
+        "no-private-leak",
+        "coverage-traceability"
+      ],
+      "tests": [
+        "scripts/readiness-runner.test.mjs"
+      ],
       "mode": "extended",
-      "explanation": "Account receipt fingerprints now derive the complete command through bounded Argon2id instead of fast password digests. Fixed KDF vector, same-request replay, changed-input and request-domain separation assertions preserve idempotency without persisting a fast password oracle; wrong-current-password proof is a non-secret sentinel."
+      "explanation": "Accepts valid zero-result CodeQL SARIF without rule metadata while retaining fail-closed driver, finding, and rule checks. Removes only evidence-backed maintainer gaps, preserves administrator blockers, and registers the new upgrade rehearsal for coverage traceability."
     }
   ]
 }

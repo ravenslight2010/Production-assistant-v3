@@ -45,9 +45,16 @@ export async function inspectHostedSecurity(contract, context, {
     if (!Array.isArray(sarif.runs) || !sarif.runs.length) throw new Error("missing-sarif");
     let blocking = 0;
     for (const run of sarif.runs) {
-      if (!Array.isArray(run.results) || !Array.isArray(run.tool?.driver?.rules)) throw new Error("invalid-sarif");
+      const driver = run.tool?.driver;
+      const declaredRules = driver?.rules;
+      if (!driver || typeof driver !== "object" || Array.isArray(driver)
+        || !Array.isArray(run.results)
+        || (declaredRules !== undefined && !Array.isArray(declaredRules))
+        || (run.results.length > 0 && declaredRules === undefined)) throw new Error("invalid-sarif");
+      // GitHub omits rule metadata for a valid analysis with no findings.
+      const rules = declaredRules ?? [];
       for (const finding of run.results) {
-        const rule = run.tool.driver.rules.find((r) => r.id === finding.ruleId);
+        const rule = rules.find((r) => r.id === finding.ruleId);
         if (!rule) throw new Error("unresolved-rule");
         const severity = rule.properties?.["security-severity"];
         if (severity !== undefined && (!Number.isFinite(Number(severity)) || Number(severity) < 0 || Number(severity) > 10)) throw new Error("invalid-severity");
