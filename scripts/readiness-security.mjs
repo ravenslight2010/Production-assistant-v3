@@ -1,5 +1,8 @@
 import { envelope } from "./readiness-evidence.mjs";
 
+// Keep the category already used on main; a new category loses PR comparison.
+export const CODEQL_CATEGORY = ".github/workflows/codeql.yml:analyze";
+
 export async function inspectHostedSecurity(contract, context, {
   fetchImpl = fetch, env = process.env, now = Date.now,
 } = {}) {
@@ -33,7 +36,7 @@ export async function inspectHostedSecurity(contract, context, {
     if (analysisURL.origin !== "https://api.github.com" || analysisURL.pathname !== `/repos/${contract.repository}/code-scanning/analyses`) return result;
     const analyses = await pages(analysisURL.pathname.slice(`/repos/${contract.repository}`.length) + analysisURL.search);
     const analysis = analyses.find((a) => a.commit_sha === context.commit && a.tool?.name === "CodeQL"
-      && a.category === "readiness/javascript-typescript"
+      && a.category === CODEQL_CATEGORY
       && !a.error && Number.isInteger(a.results_count) && a.results_count >= 0);
     if (!analysis) return result;
     // Export the assessed analysis, not "latest open alerts", which may already

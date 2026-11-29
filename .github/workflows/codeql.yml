@@ -37,4 +37,5 @@ jobs:
         id: analyze
         with:
           wait-for-processing: true
-          category: readiness/javascript-typescript
+          # Preserve main's analysis identity so GitHub can compare PR findings.
+          category: .github/workflows/codeql.yml:analyze

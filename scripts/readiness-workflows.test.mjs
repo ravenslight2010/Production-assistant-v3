@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
+import { CODEQL_CATEGORY } from "./readiness-security.mjs";
 const read = (name) => readFileSync(new URL(`../.github/workflows/${name}.yml`, import.meta.url), "utf8");
 test("main always requests full readiness without path filtering or cancelling older commits", () => {
   const main = read("readiness");
@@ -40,4 +41,6 @@ test("existing stable test name remains and CodeQL upload identity is forwarded"
   assert.match(read("test"), /workflow_call:/u);
   assert.match(read("codeql"), /sarif-id: \$\{\{ steps.analyze.outputs.sarif-id \}\}/u);
   assert.match(read("readiness"), /READINESS_SARIF_ID: \$\{\{ needs.codeql.outputs.sarif-id \}\}/u);
+  assert.equal(CODEQL_CATEGORY, ".github/workflows/codeql.yml:analyze");
+  assert.equal(read("codeql").match(/^\s+category:\s*(\S+)\s*$/mu)?.[1], CODEQL_CATEGORY);
 });
