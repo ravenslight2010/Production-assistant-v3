@@ -22,6 +22,7 @@ export function commandsFor(lane, files = discover()) {
   if (lane === "contract") return [
     pnpm("generated-api", "check:api-generated"), pnpm("types", "typecheck"),
     pnpm("syntax", "check:server"), build,
+    { id: "pwa-assets", executable: process.execPath, args: ["scripts/readiness-pwa.mjs"] },
     { id: "agent-docs", executable: process.execPath, args: ["agents/scripts/check-agent-docs.mjs"] },
     pnpm("no-ai", "check:no-ai"), pnpm("research", "check:research"),
   ];
@@ -31,8 +32,8 @@ export function commandsFor(lane, files = discover()) {
   if (lane === "dependencies") return [pnpm("production-audit", "audit:prod:ci")];
   if (lane === "coverage") return [
     { id: "coverage-inventory", executable: process.execPath, args: ["scripts/readiness-coverage.mjs"] },
-    { id: "coverage-impact", executable: process.execPath, args: ["scripts/readiness-coverage.mjs", "--impact"] },
     tests("readiness-contract-tests", files.filter((f) => f.startsWith("scripts/readiness-") && f.endsWith(".test.mjs"))),
+    { id: "coverage-impact", executable: process.execPath, args: ["scripts/readiness-coverage.mjs", "--impact"] },
   ];
   throw new Error("Unknown public lane");
 }
@@ -43,26 +44,33 @@ export async function executeCommand(command, env, { timeoutMs = 30 * 60 * 1000 
       env, stdio: ["ignore", "pipe", "pipe"], shell: process.platform === "win32" && command.executable === "pnpm",
       detached: process.platform !== "win32",
     });
-    let text = ""; let oversized = false; let timedOut = false; let spawnError = false;
+    let text = ""; let oversized = false; let timedOut = false; let spawnError = false; let cancelled = false;
+    let forceTimer;
     const capture = (chunk) => {
       if (text.length + chunk.length > 32_000_000) { oversized = true; stop(); return; }
       text += chunk.toString();
     };
     function stop() {
-      try {
-        if (process.platform !== "win32" && child.pid) process.kill(-child.pid, "SIGKILL");
-        else child.kill("SIGKILL");
-      } catch { /* process already exited */ }
+      const signal = (name) => {
+        try {
+          if (process.platform !== "win32" && child.pid) process.kill(-child.pid, name);
+          else child.kill(name);
+        } catch { /* process already exited */ }
+      };
+      signal("SIGTERM");
+      if (!forceTimer) forceTimer = setTimeout(() => signal("SIGKILL"), 5000);
     }
     const timer = setTimeout(() => { timedOut = true; stop(); }, timeoutMs);
-    const cancel = () => { stop(); };
+    const cancel = () => { cancelled = true; stop(); };
     process.once("SIGTERM", cancel);
+    process.once("SIGINT", cancel);
     child.stdout.on("data", capture); child.stderr.on("data", capture);
     child.on("error", () => { spawnError = true; });
     child.on("close", (code) => {
-      clearTimeout(timer); process.removeListener("SIGTERM", cancel);
-      resolve({ id: command.id, exit: code ?? -1, durationMs: Date.now() - start,
-        output: text, blocked: oversized || timedOut || spawnError });
+      clearTimeout(timer); clearTimeout(forceTimer);
+      process.removeListener("SIGTERM", cancel); process.removeListener("SIGINT", cancel);
+      resolve({ id: command.id, exit: Number.isInteger(code) && code >= 0 && code <= 255 ? code : -1, durationMs: Date.now() - start,
+        output: text, blocked: oversized || timedOut || spawnError || cancelled });
     });
   });
 }

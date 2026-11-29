@@ -51,6 +51,9 @@ jobs:
           echo "READINESS_BASE=$base" >> "$GITHUB_ENV"
       - name: Install locked dependencies
         id: install
+        # Coverage uses only Node built-ins. It can report maintenance failures
+        # independently; this does not qualify blocked application dependencies.
+        if: matrix.lane != 'coverage'
         run: pnpm install --frozen-lockfile
       - name: Install browser engines
         id: browsers
@@ -79,7 +82,7 @@ jobs:
         env:
           LANE: ${{ matrix.lane }}
           GITHUB_TOKEN: ${{ matrix.lane == 'coverage' && secrets.GITHUB_TOKEN || '' }}
-          READINESS_PREPARED: ${{ steps.install.outcome == 'success' && steps.browsers.outcome != 'failure' && steps.browsers.outcome != 'cancelled' && steps.database.outcome != 'failure' && steps.database.outcome != 'cancelled' }}
+          READINESS_PREPARED: ${{ matrix.lane == 'coverage' || (steps.install.outcome == 'success' && steps.browsers.outcome != 'failure' && steps.browsers.outcome != 'cancelled' && steps.database.outcome != 'failure' && steps.database.outcome != 'cancelled') }}
         run: node scripts/readiness-runner.mjs "$LANE"
       - name: Retain exact-run lane evidence
         if: always()

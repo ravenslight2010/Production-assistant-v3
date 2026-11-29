@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { commandsFor, executeCommand, reportMarkdown, tapCounts } from "./readiness-runner.mjs";
 import { inspectHostedSecurity } from "./readiness-security.mjs";
+import { pwaAssetProblems } from "./readiness-pwa.mjs";
 import { readFileSync } from "node:fs";
 test("TAP count extraction retains skip identities and multiple suite totals", () => {
   assert.deepEqual(tapCounts("ok 1 - allowed # SKIP reason\n# pass 10\n# fail 0\n# pass 2\n# fail 1\n"),
@@ -15,6 +16,7 @@ test("public discovery includes script tests previously omitted from package tes
 test("command errors and timeout retain explicit infrastructure failures", async () => {
   const missing = await executeCommand({ id: "missing", executable: "/nonexistent/v3-test", args: [] }, process.env);
   assert.equal(missing.blocked, true);
+  assert.equal(missing.exit, -1);
   const timeout = await executeCommand({ id: "timeout", executable: process.execPath, args: ["-e", "setInterval(()=>{},1000)"] }, process.env, { timeoutMs: 40 });
   assert.equal(timeout.blocked, true);
 });
@@ -23,6 +25,14 @@ test("report never grants production approval", () => {
     operationalApproval: "Not granted by this pipeline", lanes: [], reasons: [{ lane: "private-workbooks", reason: "missing-evidence" }] });
   assert.match(markdown, /Automated readiness: BLOCKED/u);
   assert.match(markdown, /Not granted/u);
+});
+test("PWA assets need valid manifest semantics and local shell/worker/icons", () => {
+  const manifest = { name: "Synthetic", short_name: "Test", start_url: "/", scope: "/",
+    display: "standalone", icons: [{ src: "/logo.svg" }] };
+  assert.deepEqual(pwaAssetProblems(manifest, () => true), []);
+  assert.ok(pwaAssetProblems(manifest, () => false).length);
+  assert.ok(pwaAssetProblems({ ...manifest, start_url: "//remote.example" }, () => true).length);
+  assert.ok(pwaAssetProblems({ ...manifest, icons: [{ src: "/../private" }] }, () => true).length);
 });
 test("security checks inspect the exact SARIF upload and block a high finding", async () => {
   const contract = JSON.parse(readFileSync(new URL("../readiness/contract.json", import.meta.url)));

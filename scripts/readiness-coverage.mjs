@@ -6,20 +6,24 @@ import { digest, exactKeys } from "./readiness-evidence.mjs";
 import { sourceContext } from "./readiness-evidence.mjs";
 import { hasIndependentReview } from "./readiness-review.mjs";
 
-export const TEST_FILE = /(?:\.test\.(?:mjs|sql)|\.integration\.mjs)$/u;
+export const TEST_FILE = /(?:\.test\.(?:mjs|cjs|js|ts|tsx|sql)|\.integration\.mjs)$/u;
 export function discover(root = ".") {
   const files = [];
-  for (const directory of ["core", "db", "server", "web", "e2e", "scripts", "agents/scripts"]) {
-    const visit = (relative) => {
-      for (const entry of readdirSync(path.join(root, relative), { withFileTypes: true })) {
-        const name = `${relative}/${entry.name}`;
-        if (entry.isSymbolicLink()) throw new Error("Test inventory cannot contain symlinks");
-        if (entry.isDirectory()) visit(name);
-        else if (TEST_FILE.test(name)) files.push(name);
+  const excluded = new Set(["node_modules", ".git", ".readiness-evidence", "dist", "attached_assets",
+    "test-results", "coverage", ".local", ".playwright", "playwright-report"]);
+  const visit = (relative) => {
+    for (const entry of readdirSync(path.join(root, relative), { withFileTypes: true })) {
+      if ((!relative && excluded.has(entry.name)) || ["node_modules", ".git"].includes(entry.name)) continue;
+      const name = relative ? `${relative}/${entry.name}` : entry.name;
+      if (entry.isSymbolicLink()) {
+        if (TEST_FILE.test(name)) throw new Error("Test inventory cannot contain symlinked tests");
+        continue;
       }
-    };
-    visit(directory);
-  }
+      if (entry.isDirectory()) visit(name);
+      else if (TEST_FILE.test(name)) files.push(name);
+    }
+  };
+  visit("");
   return files.sort();
 }
 export function registeredFiles(registry) {
@@ -47,6 +51,7 @@ export function inventoryProblems(registry, actual, contract) {
   const expected = registeredFiles(registry);
   if (new Set(expected).size !== expected.length) problems.push("duplicate-test-reference");
   for (const file of actual) if (!expected.includes(file)) problems.push(`unregistered:${file}`);
+  for (const file of expected) if (!/(?:\.test\.(?:mjs|sql)|\.integration\.mjs)$/u.test(file)) problems.push(`unsupported-test-runtime:${file}`);
   for (const file of expected) if (!actual.includes(file)) problems.push(`missing:${file}`);
   const ids = registry.capabilities.map((c) => c.id);
   if (new Set(ids).size !== ids.length) problems.push("duplicate-capability");

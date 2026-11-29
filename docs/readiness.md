@@ -17,6 +17,10 @@ explicit PWA/upgrade coverage gaps. It must not go green until the documented
 requirements have actual evidence. Review open static-security findings rather
 than treating successful scanner execution as clean analysis.
 
+The coverage/evidence self-check lane uses Node built-ins only, so it can run
+when application dependency installation is blocked. Its success never
+substitutes for the separate locked-install, application or security gates.
+
 ## Existing evidence and its limits
 
 - Public unit tests include all discovered script tests, not just the audit

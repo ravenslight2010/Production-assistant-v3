@@ -1,6 +1,7 @@
 # V3 full main readiness: execution specification
 
-Status: proposed execution design; implementation awaits owner review.
+Status: approved by owner on 2026-11-29; implementation and qualification are
+incomplete until the recorded acceptance blockers are resolved.
 
 ## Purpose and owner decisions
 

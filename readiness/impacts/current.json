@@ -4,7 +4,7 @@
   "entries": [
     {
       "capability": "readiness",
-      "sourceDigest": "f01b5e06bbe280c7c38f4c2377648e559fcf288214fa72b2872c920ef7827b3c",
+      "sourceDigest": "0b17bdd0556c7d07942337f9df4dda2955dd9b13dec28ba8457de9f8ac638351",
       "invariants": ["exact-revision", "fail-closed", "no-private-leak", "coverage-traceability"],
       "tests": [
         "scripts/readiness-evidence.test.mjs",

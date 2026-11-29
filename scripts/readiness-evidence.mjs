@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 
 export const STATES = ["PASS", "FAIL", "BLOCKED"];
 export const REQUIRED_COMMANDS = {
-  contract: ["generated-api", "types", "syntax", "build", "agent-docs", "no-ai", "research"],
+  contract: ["generated-api", "types", "syntax", "build", "pwa-assets", "agent-docs", "no-ai", "research"],
   public: ["public-tests"], database: ["build", "postgres-rehearsal"],
   chromium: ["build", "browser"], firefox: ["build", "browser"], webkit: ["build", "browser"],
   windows: ["build", "browser"], dependencies: ["production-audit"],

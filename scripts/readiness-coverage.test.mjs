@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { impactDigest, impactProblems, inventoryProblems, matches, retirementProblems } from "./readiness-coverage.mjs";
+import { discover, impactDigest, impactProblems, inventoryProblems, matches, retirementProblems } from "./readiness-coverage.mjs";
 import { hasIndependentReview } from "./readiness-review.mjs";
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 
 const registry = { groups: { tests: ["api.test.mjs", "migration.test.sql", "import.test.mjs", "ui.test.mjs", "worker.test.mjs"] },
   capabilities: ["api", "migration", "import", "ui", "worker"].map((id) => ({
@@ -46,6 +49,18 @@ test("patterns respect directory boundaries and nested matching", () => {
   assert.equal(matches("core/*import*", "core/source-workbook-import.mjs"), true);
   assert.equal(matches("client/**", "client/src/views/Run.tsx"), true);
   assert.equal(matches("core/*", "core/nested/file.mjs"), false);
+});
+test("discovery catches future test directories and refuses unconfigured runtimes", () => {
+  const root = mkdtempSync(path.join(tmpdir(), "v3-readiness-inventory-"));
+  try {
+    mkdirSync(path.join(root, "new-tests"));
+    mkdirSync(path.join(root, "attached_assets"));
+    writeFileSync(path.join(root, "new-tests", "future.test.tsx"), "// synthetic");
+    writeFileSync(path.join(root, "attached_assets", "private.test.mjs"), "// never inspect");
+    assert.deepEqual(discover(root), ["new-tests/future.test.tsx"]);
+    const custom = { ...registry, groups: { tests: ["future.test.tsx"] } };
+    assert.ok(inventoryProblems(custom, ["tests/future.test.tsx"], contract).includes("unsupported-test-runtime:tests/future.test.tsx"));
+  } finally { rmSync(root, { recursive: true, force: true }); }
 });
 test("test or capability retirement needs a substantive record and independent review", () => {
   const current = structuredClone(registry);
