@@ -1,10 +1,10 @@
 {
   "version": "v3-impact/1",
-  "base": "5133ca3744b9de600c7ffd404100e1f81761f84a",
+  "base": "44ba7e3b1d8e3de58d01dcb9993ed3b77945880e",
   "entries": [
     {
       "capability": "readiness",
-      "sourceDigest": "4ec9b8f8bda488d88ec3c675053bd1f7939e1c2ac9a3393c6cffaed976f5233d",
+      "sourceDigest": "4668738ac8dcba2a99268bcfb5e2a7b0ec59d5cd4e6aad2b9f800e93744c03fa",
       "invariants": ["exact-revision", "fail-closed", "no-private-leak", "coverage-traceability"],
       "tests": [
         "scripts/readiness-evidence.test.mjs",
@@ -15,6 +15,14 @@
       ],
       "mode": "extended",
       "explanation": "Added negative evidence and matrix identity checks, independent review and retirement assertions, signed private-receipt leak canaries, command timeout/security tests, and automatic-main workflow contract assertions. Infrastructure and incomplete coverage remain explicit blockers rather than passing evidence."
+    },
+    {
+      "capability": "api-auth",
+      "sourceDigest": "6b185ba3d4810d91f8085a0adf1702350ce6d32c85b491f22ce33abd25e8ef0a",
+      "invariants": ["memory-hard-password-receipts", "session-csrf"],
+      "tests": ["server/account-service.test.mjs"],
+      "mode": "extended",
+      "explanation": "Account receipt fingerprints now derive the complete command through bounded Argon2id instead of fast password digests. Fixed KDF vector, same-request replay, changed-input and request-domain separation assertions preserve idempotency without persisting a fast password oracle; wrong-current-password proof is a non-secret sentinel."
     }
   ]
 }
