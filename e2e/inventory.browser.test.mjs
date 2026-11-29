@@ -75,6 +75,35 @@ async function openBrowser(t) {
   return browser.newContext({ viewport: { width: 1440, height: 1000 }, serviceWorkers: "block" });
 }
 
+function traceInventoryRequests(page) {
+  const traffic = [];
+  page.on("request", (request) => {
+    if (request.url().includes("/api/v3/inventory/")) traffic.push(`request ${request.method()} ${new URL(request.url()).pathname}`);
+  });
+  page.on("response", (response) => {
+    if (response.url().includes("/api/v3/inventory/")) traffic.push(`response ${response.status()} ${new URL(response.url()).pathname}`);
+  });
+  page.on("requestfailed", (request) => {
+    if (request.url().includes("/api/v3/inventory/")) traffic.push(`failed ${request.method()} ${new URL(request.url()).pathname} ${request.failure()?.errorText ?? "unknown"}`);
+  });
+  return traffic;
+}
+
+async function waitForInventoryOutcome(page, locator, errors, traffic) {
+  try {
+    await locator.waitFor();
+  } catch (cause) {
+    const retry = page.getByRole("button", { name: "Retry the same inventory request", exact: true });
+    console.error("Inventory outcome diagnostics", JSON.stringify({
+      errors,
+      traffic: traffic.slice(-50),
+      messages: await page.locator('[role="status"], [role="alert"]').allTextContents(),
+      retry: { count: await retry.count(), disabled: await retry.count() ? await retry.isDisabled() : null },
+    }));
+    throw cause;
+  }
+}
+
 function json(route, body, status = 200) {
   return route.fulfill({ status, contentType: "application/json", headers: { "Cache-Control": "no-store" }, body: JSON.stringify(body) });
 }
@@ -741,13 +770,14 @@ test("React freezer surplus retries exact decisions and separates carry-in histo
   const api = await installInventoryApi(context, baseUrl, { established: true, surplus: true });
   const page = await context.newPage();
   const errors = [];
+  const traffic = traceInventoryRequests(page);
   page.on("pageerror", (error) => errors.push(error.message));
   await page.goto(`${baseUrl}/#inventory`);
   const panel = page.getByRole("region", { name: "Freezer surplus", exact: true });
   await panel.waitFor();
 
   await panel.getByRole("button", { name: "Confirm no surplus", exact: true }).click();
-  await page.getByText(/No-surplus decision saved permanently for the completed run/u).waitFor();
+  await waitForInventoryOutcome(page, page.getByText(/No-surplus decision saved permanently for the completed run/u), errors, traffic);
   assert.equal(api.surplusLedger.lots.length, 0);
   assert.equal(api.surplusLedger.runs.find((run) => run.runId === SURPLUS_RUN_ZERO).decision, "none");
 
@@ -762,7 +792,7 @@ test("React freezer surplus retries exact decisions and separates carry-in histo
 
   await page.reload();
   await page.getByRole("button", { name: "Retry the same inventory request", exact: true }).click();
-  await page.getByText(/Previous request confirmed\. 4 finished cases stored/u).waitFor();
+  await waitForInventoryOutcome(page, page.getByText(/Previous request confirmed\. 4 finished cases stored/u), errors, traffic);
   assert.equal(api.surplusLedger.lots.length, 1, "exact retry must not create a second lot");
   assert.equal(api.surplusLedger.events.filter((event) => event.eventType === "receipt").length, 1);
   assert.deepEqual([...api.requests.values()].find((request) => request.runId === SURPLUS_RUN_STORE), originalConfirmation);
@@ -832,6 +862,7 @@ test("React warehouse operations stay read-only and settings retry exactly after
   const api = await installInventoryApi(context, baseUrl);
   const page = await context.newPage();
   const errors = [];
+  const traffic = traceInventoryRequests(page);
   page.on("pageerror", (error) => errors.push(error.message));
   await page.goto(`${baseUrl}/#inventory`);
   await page.getByRole("heading", { name: "Switchover warning", exact: true }).waitFor();
@@ -863,7 +894,7 @@ test("React warehouse operations stay read-only and settings retry exactly after
   const original = [...api.requests.values()].find((request) => Array.isArray(request.reorderPoints));
   await page.reload();
   await page.getByRole("button", { name: "Retry the same inventory request", exact: true }).click();
-  await page.getByText(/Previous request confirmed\. Reorder points and the 14-day use-first window were saved and reloaded/u).waitFor();
+  await waitForInventoryOutcome(page, page.getByText(/Previous request confirmed\. Reorder points and the 14-day use-first window were saved and reloaded/u), errors, traffic);
   assert.equal(await page.getByLabel("Use-first expiry window (days)", { exact: true }).inputValue(), "14");
   assert.equal(await page.getByLabel("Reorder threshold for Browser Dough", { exact: true }).inputValue(), "12.5");
   assert.deepEqual([...api.requests.values()].find((request) => Array.isArray(request.reorderPoints)), original);
