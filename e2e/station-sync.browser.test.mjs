@@ -59,6 +59,57 @@ function productionRun(status = "planned", revision = 1) {
   };
 }
 
+function operationalSnapshot(run) {
+  const serverTimeMs = Date.parse(run.serverNow);
+  const generation = `run-${run.id}`;
+  const schedule = { runId: run.id, generation, atMs: serverTimeMs, entries: [] };
+  const completed = run.stationProgress.line?.progress?.casesProduced ?? 0;
+  const remaining = Math.max(0, run.setupSnapshot.targetCases - completed);
+  return {
+    revision: run.revision,
+    serverTimeMs,
+    schedule,
+    projection: {
+      version: 1,
+      runId: run.id,
+      lifecycleGeneration: generation,
+      serverTimeMs,
+      effectiveElapsedSec: 0,
+      timers: {
+        nextBatchInSec: 60, pressRemainingSec: 300, freezerElapsedSec: 0,
+        freezerRemainingSec: 300, currentBatchNum: 1, secUntilNextBatch: 60,
+        totalBatchesNeeded: 1,
+      },
+      counters: {
+        casesCompleted: completed, casesInFreezer: 0, casesOnLine: 0,
+        casesLeftToRun: remaining, pressCasesLeft: remaining, traysOnLine: 0,
+        batchesReady: 0, sauceBarrelsMade: 0, app1BatchesMade: 0,
+        app2BatchesMade: 0, app3BatchesMade: 0, app4BatchesMade: 0,
+      },
+      facts: { runStatus: run.status, pressDone: remaining === 0, paceStatus: "on-pace", paceDelta: 0 },
+      calc: { adjustedTimeSec: 600, totalTimeSec: 600, pressCasesLeft: remaining, batchesNeeded: 1, traysNeeded: 1, perTray: 84, perBatch: 645.19 },
+      due: schedule,
+    },
+    view: {
+      version: 1,
+      date: "2026-11-21",
+      runId: run.id,
+      observed: {
+        status: run.status === "planned" ? "not-started" : run.status === "completed" ? "ended" : run.status,
+        elapsedBatchSec: 0,
+        stoppages: { count: run.stoppages.length, downtimeSeconds: 0 },
+      },
+      recap: { casesNeeded: run.setupSnapshot.targetCases, casesCompleted: completed, casesLeftToRun: remaining, pressDone: remaining === 0, extraCases: 0 },
+      elapsed: { batchSec: 0 },
+      pace: { ppm: 4, paceStatus: "on-pace", paceDelta: 0, catchUpPpm: 4 },
+      advisory: {},
+      calculatedAt: serverTimeMs,
+      freshness: { status: "fresh", snapshotId: run.id, capturedAt: serverTimeMs, ageMs: 0, maxAgeMs: 30_000 },
+      formulaProvenance: {},
+    },
+  };
+}
+
 async function serveDist(t) {
   const server = createServer(async (request, response) => {
     const pathname = new URL(request.url, "http://127.0.0.1").pathname;
@@ -96,6 +147,11 @@ function json(route, body, status = 200, headers = {}) {
   return route.fulfill({ status, contentType: "application/json", headers: { "Cache-Control": "no-store", ...headers }, body: JSON.stringify(body) });
 }
 
+async function saveCommandField(page, label) {
+  await page.getByLabel(label).locator("xpath=ancestor::form")
+    .getByRole("button", { name: "Save", exact: true }).click();
+}
+
 async function installManagerApi(context, baseUrl, initialRun = null) {
   let run = initialRun;
   const commands = [];
@@ -106,6 +162,7 @@ async function installManagerApi(context, baseUrl, initialRun = null) {
   };
   let stopReasonSettings = { revision: 0, reasons: ["Equipment jam", "Break", "Quality hold"], updatedAt: null };
   const operationRequests = [];
+  const operationalReads = [];
   const stopReasonRequests = [];
   const operationReceipts = new Map();
   let loseNextOperation = false;
@@ -143,6 +200,14 @@ async function installManagerApi(context, baseUrl, initialRun = null) {
       return json(route, { products: [{ code: "PIZZA-A", name: "Reviewed pizza", productionSetups: [{ code: "LINE-A", name: "Main line" }] }] });
     }
     if (path === "/api/v3/runs" && method === "GET") return json(route, { runs: run ? [run] : [] });
+    if (path === `/api/v3/runs/${RUN_ID}/operational` && method === "GET") {
+      operationalReads.push(request.headers()["if-none-match"] ?? null);
+      const etag = `"${run.revision}"`;
+      return json(route, operationalSnapshot(run), 200, { ETag: etag });
+    }
+    if (path === `/api/v3/runs/${RUN_ID}/fill-missing` && method === "GET") {
+      return json(route, { runId: RUN_ID, productCode: run?.setupSnapshot.productCode ?? null, gaps: [] });
+    }
     if (path === "/api/v3/runs" && method === "POST") {
       assert.equal(request.headers()["x-csrf-token"], CSRF_TOKEN);
       const body = request.postDataJSON();
@@ -249,6 +314,7 @@ async function installManagerApi(context, baseUrl, initialRun = null) {
     commands,
     staffChanges,
     operationRequests,
+    operationalReads,
     stopReasonRequests,
     loseNextOperation: () => { loseNextOperation = true; },
     getRun: () => run,
@@ -271,24 +337,31 @@ test("React run cockpit confirms creation, lifecycle, manual edits, and stale co
   await page.getByRole("heading", { name: "Browser qualification run" }).waitFor();
   await page.getByRole("button", { name: "start", exact: true }).click();
   await page.getByText("start confirmed by the server.").waitFor();
+  await expect(page.getByLabel("Target line speed")).toBeVisible();
+  assert.ok(api.operationalReads.length > 0, "the run tab should render from the server-owned operational read");
 
-  await page.getByLabel("Auto Track Rate Per Minute").fill("4");
-  await page.getByLabel("Cases Produced", { exact: true }).fill("2");
-  await page.getByRole("button", { name: "Save station update" }).click();
-  await page.getByText("Station change confirmed by the server.").waitFor();
+  await page.getByLabel("Target line speed").fill("4");
+  await saveCommandField(page, "Target line speed");
+  await page.getByText("Target line speed confirmed by the server.").waitFor();
   assert.deepEqual(api.commands.map((command) => command.mode ?? "lifecycle"), ["lifecycle", "manual"]);
 
-  await page.getByLabel("Cases Produced", { exact: true }).fill("3");
+  await page.getByLabel("Cases produced", { exact: true }).fill("2");
+  await saveCommandField(page, "Cases produced");
+  await page.getByText("Cases produced confirmed by the server.").waitFor();
+  assert.deepEqual(api.commands.map((command) => command.mode ?? "lifecycle"), ["lifecycle", "manual", "manual"]);
+
+  await page.getByLabel("Cases produced", { exact: true }).fill("3");
   // The second page retains its prior revision when the first page advances
   // the canonical run, so its next manual edit must be rejected as stale.
   const second = await context.newPage();
   await second.goto(baseUrl);
   await second.getByRole("heading", { name: "Browser qualification run" }).waitFor();
-  await page.getByRole("button", { name: "Save station update" }).click();
-  await page.getByText("Station change confirmed by the server.").waitFor();
-  await second.getByLabel("Cases Produced", { exact: true }).fill("1");
-  await second.getByRole("button", { name: "Save station update" }).click();
-  await second.getByText("Stale station change discarded; the latest server state is now displayed.").waitFor();
+  await expect(second.getByLabel("Cases produced", { exact: true })).toBeVisible();
+  await saveCommandField(page, "Cases produced");
+  await page.getByText("Cases produced confirmed by the server.").waitFor();
+  await second.getByLabel("Cases produced", { exact: true }).fill("1");
+  await saveCommandField(second, "Cases produced");
+  await second.getByText("Stale change discarded; the latest server state is now displayed.").waitFor();
   assert.equal(api.commands.filter((command) => command.mode === "auto_track").length, 0);
 
   await context.setOffline(true);
