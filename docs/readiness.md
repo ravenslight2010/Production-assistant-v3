@@ -21,6 +21,11 @@ The coverage/evidence self-check lane uses Node built-ins only, so it can run
 when application dependency installation is blocked. Its success never
 substitutes for the separate locked-install, application or security gates.
 
+The owner approved automated-only ordinary PR checks on 2026-11-29.
+No second maintainer is required to make those checks green. This is not an
+independent approval: main/trusted full runs and protected workbook execution
+retain their separate independent-review requirements.
+
 ## Existing evidence and its limits
 
 - Public unit tests include all discovered script tests, not just the audit
@@ -68,19 +73,24 @@ node scripts/readiness-coverage.mjs --impact
 ```
 
 Complete the public impact declaration with invariant IDs and exact tests.
-`existing-reviewed` requires independent current-head maintainer approval from
-GitHub. Policy/workflow/visual changes always require independent review.
+`existing-coverage` names the exact assertions when existing tests suffice
+(`existing-reviewed` remains a compatible legacy name). Ordinary PRs validate
+these explanations, invariant/test references and source digests automatically;
+they do not assert another person's approval. Main/trusted full runs still
+require independent current-head approval for review-dependent changes.
 Agents follow [the maintenance skill](../agents/skills/readiness-maintenance.md).
-Removed tests/capabilities need an explicit retirement record and independent
-review; deleting a register entry is not enough to retire required coverage.
+Removed tests/capabilities always need a substantive retirement record;
+main/trusted full runs also require independent review. Deleting an entry alone
+is not enough. Never regenerate baselines or private expectations to hide failures.
 
 ## Administrator setup checklist
 
 No infrastructure, repository settings, credentials or private data are
 provisioned automatically.
 
-1. Review and configure required PR statuses and independent code-owner review
-   for workflows, readiness scripts/policy, expectations and visual baselines.
+1. Configure required PR statuses. Ordinary PRs use automated checks and the
+   owner's merge decision, without a second-reviewer requirement. Independently
+   authorize protected qualification and its workflow/expectations/baselines.
    The audited main ruleset requires PRs but not green checks or approvals.
    A CODEOWNERS file alone is not enforcement; assign real authorized owners.
 2. Provide an independently managed private qualification controller with an

@@ -29,7 +29,10 @@ export function discover(root = ".") {
 export function registeredFiles(registry) {
   return Object.entries(registry.groups).flatMap(([dir, names]) => names.map((name) => `${dir}/${name}`)).sort();
 }
-export function retirementProblems(previous, current, reviewed) {
+export function requiresIndependentCoverageReview(context, contract) {
+  return !(contract.publicPrReview === "automated" && context.event === "pull_request");
+}
+export function retirementProblems(previous, current, reviewed, { requireIndependentReview = true } = {}) {
   if (!previous) return [];
   const removed = [
     ...registeredFiles(previous).filter((p) => !registeredFiles(current).includes(p)).map((id) => ({ type: "test", id })),
@@ -38,7 +41,7 @@ export function retirementProblems(previous, current, reviewed) {
   return removed.flatMap(({ type, id }) => {
     const records = (current.retirements || []).filter((r) => r.type === type && r.id === id);
     if (records.length !== 1 || typeof records[0].reason !== "string" || records[0].reason.length < 40) return [`unexplained-retirement:${id}`];
-    return reviewed ? [] : [`retirement-review-required:${id}`];
+    return reviewed || !requireIndependentReview ? [] : [`retirement-review-required:${id}`];
   });
 }
 export function matches(pattern, file) {
@@ -80,7 +83,7 @@ export function relevantChanges(changes, registry) {
 export function impactDigest(changes) {
   return digest(JSON.stringify([...changes].sort((a, b) => a.path.localeCompare(b.path))));
 }
-export function impactProblems({ registry, changes, declaration, base, reviewed = false }) {
+export function impactProblems({ registry, changes, declaration, base, reviewed = false, requireIndependentReview = true }) {
   const problems = [];
   const grouped = relevantChanges(changes, registry);
   if (!grouped.size) return problems;
@@ -100,8 +103,8 @@ export function impactProblems({ registry, changes, declaration, base, reviewed 
       || typeof entry.explanation !== "string" || entry.explanation.length < 40) { problems.push(`invalid-impact:${id}`); continue; }
     if (entry.mode === "extended") {
       if (!entry.tests.some((test) => changes.some((change) => change.path === test && change.content !== null))) problems.push(`unchanged-tests:${id}`);
-    } else if (entry.mode === "existing-reviewed") {
-      if (!reviewed) problems.push(`review-required:${id}`);
+    } else if (["existing-reviewed", "existing-coverage"].includes(entry.mode)) {
+      if (requireIndependentReview && !reviewed) problems.push(`review-required:${id}`);
     } else problems.push(`invalid-mode:${id}`);
   }
   return problems;
@@ -131,13 +134,15 @@ if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.ar
       })) }, null, 2));
       process.exit(problems.length ? 1 : 0);
     }
-    const reviewed = await hasIndependentReview(sourceContext());
+    const context = sourceContext();
+    const requireIndependentReview = requiresIndependentCoverageReview(context, contract);
+    const reviewed = requireIndependentReview ? await hasIndependentReview(context) : false;
     let previous = null;
     try { previous = JSON.parse(execFileSync("git", ["show", `${base}:readiness/coverage.json`], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] })); } catch { /* first register introduction */ }
-    problems = problems.concat(retirementProblems(previous, registry, reviewed));
+    problems = problems.concat(retirementProblems(previous, registry, reviewed, { requireIndependentReview }));
     const critical = changes.some((c) => /^(?:readiness\/(?!impacts\/)|\.github\/|scripts\/readiness-|e2e\/.*-snapshots\/)/u.test(c.path));
-    if (critical && !reviewed) problems.push("independent-policy-review-required");
-    problems = problems.concat(impactProblems({ registry, changes, declaration, base, reviewed }));
+    if (critical && requireIndependentReview && !reviewed) problems.push("independent-policy-review-required");
+    problems = problems.concat(impactProblems({ registry, changes, declaration, base, reviewed, requireIndependentReview }));
   }
   for (const problem of problems) console.error(problem);
   console.log(`Coverage maintenance: ${problems.length ? "FAIL" : "PASS"}`);

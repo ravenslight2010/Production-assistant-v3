@@ -1,5 +1,6 @@
 {
-  "version": "v3-readiness/1",
+  "version": "v3-readiness/2",
+  "publicPrReview": "automated",
   "evidenceVersion": "v3-readiness-evidence/1",
   "repository": "ravenslight2010/Production-assistant-v3",
   "requiredLanes": ["contract", "public", "database", "chromium", "firefox", "webkit", "windows", "dependencies", "static-security", "coverage", "private-workbooks"],
@@ -32,7 +33,7 @@
     "QC advisory checks match their reviewed phone Chromium baseline"
   ],
   "requiredGaps": [
-    {"id": "independent-review-controls", "owner": "repository-administrator", "reason": "Enforce required status checks and independent protected-path review; the audited main ruleset does not yet enforce either."},
+    {"id": "independent-review-controls", "owner": "repository-administrator", "reason": "Enforce required PR statuses and independent protected-qualification approval. Ordinary PR coverage intentionally uses automated checks without a second reviewer."},
     {"id": "private-isolation-rehearsal", "owner": "repository-administrator", "reason": "Protected controller, independent exact-revision approval, network/filesystem isolation and cancellation cleanup require provisioning and witnessed rehearsal."},
     {"id": "pwa-update-reconnect", "owner": "maintainer", "reason": "Offline-shell regression exists; explicit old-shell update handoff and reconnect command-deduplication qualification remains required."},
     {"id": "supported-upgrade-rehearsal", "owner": "maintainer", "reason": "Fresh/repeated migration tests and transfer rehearsal exist; approved previous-release upgrade boundary needs qualification."}

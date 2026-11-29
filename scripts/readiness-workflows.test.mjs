@@ -30,6 +30,7 @@ test("all public matrix members execute independently and retain exact-attempt e
   assert.match(publicWorkflow, /runs-on: windows-latest/u);
   assert.match(publicWorkflow, /macos-latest/u);
   assert.match(publicWorkflow, /include-hidden-files: true/u);
+  assert.match(publicWorkflow, /github.event_name != 'pull_request' && secrets.GITHUB_TOKEN/u);
   assert.match(publicWorkflow, /retention-days: 90/u);
   assert.match(read("readiness"), /pattern: readiness-lane-\*-\$\{\{ github.run_id \}\}-\$\{\{ github.run_attempt \}\}/u);
   assert.match(read("readiness"), /merge-multiple: false/u);

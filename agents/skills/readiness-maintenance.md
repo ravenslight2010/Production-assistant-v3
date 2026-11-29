@@ -24,12 +24,15 @@ readiness policy or its execution lanes.
    actual changed relevant tests and a concrete explanation. The digest binds
    the declaration to the changed source; changing source again requires a new
    digest. The draft is not an approved expectation or a substitute for tests.
-6. If existing coverage is sufficient, use `existing-reviewed` and name the
-   exact assertions. Hosted verification requires independent maintainer
-   approval of the current PR head; a local flag cannot grant approval.
-7. Readiness policy/workflow/skip/security and visual-baseline changes require
-   independent exact-head review even when tests changed. Keep enforcement
-   blockers visible; do not weaken the policy because a reviewer is unavailable.
+6. If existing coverage is sufficient, use `existing-coverage` and name the
+   exact assertions. Ordinary PRs use the owner's approved automated-only
+   policy: validate references/digests and explanations, not another person's
+   approval. `existing-reviewed` remains a compatible legacy name.
+7. Main/trusted full runs retain independent exact-head review for
+   review-dependent and policy/workflow/skip/security/baseline changes.
+   Protected private execution always requires independent approval. A green
+   public PR or local flag never grants it. Do not auto-regenerate baselines or
+   private expectations to hide failures.
 
 ## Verify and report
 

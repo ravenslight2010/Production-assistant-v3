@@ -13,6 +13,15 @@ security result, or required scenario is an implicit pass.
 This pipeline qualifies an exact source revision. It does not approve a
 production environment or authorize publishing, production writes, or repairs.
 
+### Owner-approved PR policy amendment
+
+On 2026-11-29 the owner chose automated-only ordinary PR checks instead of
+requiring another maintainer. Those checks still enforce coverage registration,
+source-bound impact explanations, substantive retirement records and all
+security/product assertions. They do not claim independent approval.
+Main/trusted full qualification and protected private-workbook execution retain
+independent review; missing protected evidence still blocks full readiness.
+
 ## Reconciled starting point
 
 Inspected on 2026-11-29:
@@ -198,8 +207,10 @@ test references. A source area without a matching capability is a coverage gap,
 not an ignored path.
 
 Automation validates traceability and policy; it cannot prove assertions are
-correct. Require review for changed gate policy, security thresholds, private
-expectations, skips or visual baselines. Provide explicit administrator
+correct. Ordinary PRs use automated checks and the owner's merge decision.
+Main/trusted qualification requires independent review of changed gate policy,
+security thresholds, private expectations, skips or visual baselines.
+Provide explicit administrator
 instructions for review/ruleset enforcement; do not pretend CODEOWNERS alone
 enforces approval or silently edit repository protections.
 

@@ -81,7 +81,7 @@ jobs:
         if: always()
         env:
           LANE: ${{ matrix.lane }}
-          GITHUB_TOKEN: ${{ matrix.lane == 'coverage' && secrets.GITHUB_TOKEN || '' }}
+          GITHUB_TOKEN: ${{ matrix.lane == 'coverage' && github.event_name != 'pull_request' && secrets.GITHUB_TOKEN || '' }}
           READINESS_PREPARED: ${{ matrix.lane == 'coverage' || (steps.install.outcome == 'success' && steps.browsers.outcome != 'failure' && steps.browsers.outcome != 'cancelled' && steps.database.outcome != 'failure' && steps.database.outcome != 'cancelled') }}
         run: node scripts/readiness-runner.mjs "$LANE"
       - name: Retain exact-run lane evidence
