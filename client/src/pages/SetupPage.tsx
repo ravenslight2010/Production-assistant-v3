@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
-import { Download, FileUp, RefreshCw, RotateCcw } from "lucide-react";
+import { ArrowUpRight, Blocks, Download, Droplets, FileUp, RefreshCw, RotateCcw, Wheat } from "lucide-react";
 import { parseSetupCatalogCsv, setupCatalogCsvTemplates } from "../../../core/setup-catalog-csv.mjs";
 import { renderImportCsvTemplate } from "../../../core/import-csv-templates.mjs";
 import {
@@ -71,10 +71,22 @@ function reviewLabel(status: SetupCatalogHistoryItem["status"]): string {
   return "Undone setup · prior import values";
 }
 
-export function SetupPage({ session, online }: { session: AuthSession; online: boolean }) {
+const RECIPE_DESTINATIONS = [
+  { id: "run-calc-dough-recipe-presets", label: "Dough", icon: Wheat, hint: "Doughball variants supported" },
+  { id: "run-calc-frontline-recipe-presets", label: "Sauce", icon: Droplets, hint: "Ingredient pounds per batch" },
+  { id: "run-calc-cheese-recipe-presets", label: "Cheese", icon: Blocks, hint: "Ingredient pounds per batch" },
+] as const;
+
+export function SetupPage({ session, online, onOpenMixRecipes }: {
+  session: AuthSession;
+  online: boolean;
+  onOpenMixRecipes: () => void;
+}) {
   const userId = session.staff.userId;
   const canManage = session.staff.capabilities.includes("manage-inventory");
   const [family, setFamily] = useState<SetupCatalogFamily>("ingredients");
+  const [recipeWorkspace, setRecipeWorkspace] = useState(false);
+  const [recipeFocus, setRecipeFocus] = useState<(typeof RECIPE_DESTINATIONS)[number]["id"]>("run-calc-dough-recipe-presets");
   const [history, setHistory] = useState<SetupCatalogHistoryItem[]>([]);
   const [review, setReview] = useState<SetupCatalogDetail | null>(null);
   const [masterHistory, setMasterHistory] = useState<SetupImportHistoryItem[]>([]);
@@ -160,6 +172,7 @@ export function SetupPage({ session, online }: { session: AuthSession; online: b
   function changeFamily(next: SetupCatalogFamily) {
     if (pending || busy) return;
     setFamily(next);
+    setRecipeWorkspace(false);
     setReview(null);
     setError(null);
     setNotice(null);
@@ -388,6 +401,47 @@ export function SetupPage({ session, online }: { session: AuthSession; online: b
         <span>{online ? "Server-owned import lifecycle · manage-inventory" : "Loaded values only · no file retained or writes queued"}</span>
       </div>
 
+      <section className="mt-6 overflow-hidden rounded-2xl border border-amber-500/30 bg-[linear-gradient(115deg,hsl(205_22%_16%),hsl(209_22%_13%)_62%,hsl(34_28%_16%))] p-4 sm:p-6" aria-labelledby="recipe-workspace-heading">
+        <div className="flex flex-col gap-5 xl:flex-row xl:items-end xl:justify-between">
+          <div className="max-w-2xl">
+            <p className="eyebrow">Recipe workspace · manager setup</p>
+            <h2 id="recipe-workspace-heading" className="mt-2 font-display text-2xl font-bold tracking-tight">Trusted recipes. Reviewed before they become setup.</h2>
+            <p className="mt-2 text-sm leading-6 text-muted-foreground">Edit named Dough, Sauce, and Cheese recipes through the existing staged Setup review. Operators continue to rely on their already-created run snapshots.</p>
+          </div>
+          <div className="rounded-lg border border-border/70 bg-background/40 p-3 text-xs leading-5 text-muted-foreground xl:max-w-xs">
+            <span className="font-semibold text-foreground">Save boundary</span>
+            <p className="mt-1">Recipe edits are staged, not live-written. Review stored values, then explicitly Apply or Undo in Setup history.</p>
+          </div>
+        </div>
+        <div className="mt-5 grid gap-2 sm:grid-cols-3 xl:grid-cols-4">
+          {RECIPE_DESTINATIONS.map((destination) => {
+            const Icon = destination.icon;
+            const active = recipeWorkspace && recipeFocus === destination.id;
+            return <button key={destination.id} type="button" disabled={pending !== null || busy !== null} className={`group flex min-h-16 items-center gap-3 rounded-lg border px-3 py-3 text-left transition-colors ${active ? "border-amber-400/60 bg-amber-400/10" : "border-border/70 bg-background/30 hover:border-amber-400/40 hover:bg-background/50"}`}
+              aria-pressed={active} onClick={() => {
+                if (pending || busy) return;
+                setRecipeFocus(destination.id);
+                setRecipeWorkspace(true);
+                setFamily("manager-lists");
+                setReview(null);
+                setError(null);
+                setNotice(null);
+              }}>
+              <span className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-md ${active ? "bg-amber-400/15 text-amber-300" : "bg-muted text-muted-foreground"}`}><Icon className="h-5 w-5" /></span>
+              <span className="min-w-0"><span className="block text-sm font-semibold">{destination.label} recipes</span><span className="mt-0.5 block text-[11px] text-muted-foreground">{destination.hint}</span></span>
+            </button>;
+          })}
+          <button type="button" className="flex min-h-16 items-center gap-3 rounded-lg border border-teal-500/30 bg-teal-500/5 px-3 py-3 text-left transition-colors hover:border-teal-400/60 hover:bg-teal-500/10" onClick={onOpenMixRecipes}>
+            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-md bg-teal-500/10 text-teal-300"><Blocks className="h-5 w-5" /></span>
+            <span className="min-w-0 flex-1"><span className="block text-sm font-semibold">Mix recipes</span><span className="mt-0.5 block text-[11px] text-muted-foreground">Open Mix Plan recipe editor</span></span><ArrowUpRight className="h-4 w-4 text-muted-foreground" />
+          </button>
+        </div>
+        {recipeWorkspace ? <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-border/60 pt-3 text-xs text-muted-foreground">
+          <span>Selected collection: <strong className="text-foreground">{RECIPE_DESTINATIONS.find((destination) => destination.id === recipeFocus)?.label}</strong> · canonical manager-list values</span>
+          <span>{online ? canManage ? "Manager editing enabled" : "Read-only · manager access required" : "Read-only offline"}</span>
+        </div> : null}
+      </section>
+
       {error ? <div className="error-banner" role="alert">{error}</div> : null}
       {notice ? <div className="notice-banner" role="status">{notice}<button type="button" className="ml-auto underline" onClick={() => setNotice(null)}>Dismiss</button></div> : null}
       {pending ? (
@@ -412,7 +466,7 @@ export function SetupPage({ session, online }: { session: AuthSession; online: b
 
       <div className="mt-6 grid items-start gap-5 xl:grid-cols-[minmax(0,1.35fr)_minmax(20rem,1fr)]">
         <div className="min-w-0 space-y-5">
-          <CatalogRecordEditor family={family} online={online} disabled={writeDisabled} onStage={async (request) => {
+          <CatalogRecordEditor family={family} recipeFocus={recipeWorkspace ? recipeFocus : null} online={online} disabled={writeDisabled} onStage={async (request) => {
             if (writeDisabled || !persistPending(request)) return false;
             return sendPending(request);
           }} />

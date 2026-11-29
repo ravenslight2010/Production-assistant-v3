@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { RefreshCw } from "lucide-react";
+import { ArrowRight, RefreshCw } from "lucide-react";
 import { centralDate } from "../../../core/schedule-planning.mjs";
 import {
   ApiError,
@@ -36,7 +36,7 @@ function message(cause: unknown, fallback: string): string {
   return cause instanceof Error ? cause.message : fallback;
 }
 
-export function MixPlanPage({ session, online }: { session: AuthSession; online: boolean }) {
+export function MixPlanPage({ session, online, recipeFocusSignal = 0 }: { session: AuthSession; online: boolean; recipeFocusSignal?: number }) {
   const userId = session.staff.userId;
   const canManage = session.staff.capabilities.includes("manage-inventory");
   const [makeDate, setMakeDate] = useState(() => centralDate());
@@ -139,6 +139,10 @@ export function MixPlanPage({ session, online }: { session: AuthSession; online:
     }
     void loadCanonical(makeDate);
   }, [makeDate, online, userId]);
+
+  useEffect(() => {
+    if (recipeFocusSignal > 0) setSection("recipes");
+  }, [recipeFocusSignal]);
 
   function persistPending(request: PendingMixCommand): boolean {
     try {
@@ -257,6 +261,7 @@ export function MixPlanPage({ session, online }: { session: AuthSession; online:
       <div className="page-heading">
         <div><p className="eyebrow">Operational planning · server derived</p><h1>Mix Plan</h1><p>Confirmed schedule and live-run demand, V1-compatible mix calculations, dated amounts, and explicit surplus allocation.</p></div>
         <div className="flex flex-wrap items-end gap-3">
+          {section !== "recipes" ? <button type="button" className="button-secondary" onClick={() => setSection("recipes")}><ArrowRight className="h-4 w-4" />Edit mix recipes</button> : null}
           <label className="text-xs font-medium text-muted-foreground" htmlFor="mix-make-date">Make date
             <input id="mix-make-date" className="field mt-1.5 w-44" type="date" value={makeDate} disabled={loading || saving || pending !== null} onChange={(event) => { if (event.target.value) setMakeDate(event.target.value); }} />
           </label>
