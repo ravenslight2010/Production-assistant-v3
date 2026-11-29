@@ -11,6 +11,9 @@ DECLARE
   v_record jsonb;
   v_result jsonb;
   v_failed boolean;
+  v_safety_seed_import uuid;
+  v_safety_revision_import uuid;
+  v_decimal_import uuid;
 BEGIN
   SELECT facility_id INTO STRICT v_facility FROM v3.facility_scope WHERE singleton;
 
@@ -164,6 +167,116 @@ BEGIN
   END;
   IF NOT v_failed THEN
     RAISE EXCEPTION 'A combined review reopened after its parser version changed.';
+  END IF;
+
+  -- A later source revision omits a previously saved setup row. Apply only
+  -- the row still present in the workbook; the absent row must remain intact.
+  v_summary := jsonb_build_object(
+    'sourceFamily', 'spec-sheets', 'sourceSha256', repeat('e', 64),
+    'parserVersion', 'v1-source-import/2', 'sourceRows', 2,
+    'importedRows', 2, 'skippedRows', 0, 'unresolvedRows', 0
+  );
+  v_result := v3.stage_setup_catalog_import(
+    v_facility, v_actor, 'safety-revision-one', repeat('e', 64), 'run-templates',
+    jsonb_build_array(
+      jsonb_build_object(
+        'code', 'SYNTH-SAVED', 'name', 'Saved synthetic setup',
+        'data', jsonb_build_object(
+          'brand', 'Synthetic Brand', 'flavor', 'Saved Manual Flavor',
+          'values', jsonb_build_object(
+            'doughRecipeName', 'Synthetic Missing Dough',
+            'sauceOzPerPizza', 0.125
+          )
+        ),
+        'source', jsonb_build_object('workbook', 'synthetic-revision-1.xlsx', 'cell', 'Profiles!B3'),
+        'sourceDetails', jsonb_build_object('synthetic', true)
+      ),
+      jsonb_build_object(
+        'code', 'SYNTH-RETAINED', 'name', 'Retained synthetic setup',
+        'data', jsonb_build_object(
+          'brand', 'Synthetic Brand', 'flavor', 'Retained Flavor',
+          'values', jsonb_build_object('sauceOzPerPizza', 4)
+        ),
+        'source', jsonb_build_object('workbook', 'synthetic-revision-1.xlsx', 'cell', 'Profiles!B2'),
+        'sourceDetails', jsonb_build_object('synthetic', true)
+      )
+    ),
+    v_summary
+  );
+  v_safety_seed_import := (v_result->>'importId')::uuid;
+  PERFORM v3.apply_setup_catalog_import(v_facility, v_actor, v_safety_seed_import);
+
+  v_summary := jsonb_set(v_summary, '{sourceSha256}', to_jsonb(repeat('f', 64)));
+  v_summary := jsonb_set(v_summary, '{sourceRows}', '1'::jsonb);
+  v_summary := jsonb_set(v_summary, '{importedRows}', '1'::jsonb);
+  v_result := v3.stage_setup_catalog_import(
+    v_facility, v_actor, 'safety-revision-two', repeat('f', 64), 'run-templates',
+    jsonb_build_array(jsonb_build_object(
+      'code', 'SYNTH-RETAINED', 'name', 'Retained synthetic setup',
+      'data', jsonb_build_object(
+        'brand', 'Synthetic Brand', 'flavor', 'Retained Flavor',
+        'values', jsonb_build_object('sauceOzPerPizza', 4)
+      ),
+      'source', jsonb_build_object('workbook', 'synthetic-revision-2.xlsx', 'cell', 'Profiles!B2'),
+      'sourceDetails', jsonb_build_object('synthetic', true)
+    )),
+    v_summary
+  );
+  v_safety_revision_import := (v_result->>'importId')::uuid;
+  PERFORM v3.apply_setup_catalog_import(v_facility, v_actor, v_safety_revision_import);
+
+  IF NOT EXISTS (
+    SELECT 1 FROM v3.setup_run_template_records
+    WHERE facility_id = v_facility AND code = 'SYNTH-SAVED'
+      AND source_import_id = v_safety_seed_import
+      AND data->'values'->>'doughRecipeName' = 'Synthetic Missing Dough'
+      AND data->'values'->'sauceOzPerPizza' = '0.125'::jsonb
+  ) THEN
+    RAISE EXCEPTION 'A source revision that omitted a saved setup row deleted or blanked its persisted values';
+  END IF;
+  IF EXISTS (
+    SELECT 1 FROM v3.setup_manager_list_records
+    WHERE facility_id = v_facility
+      AND code = 'run-calc-dough-recipe-presets'
+      AND data->'value' ? 'Synthetic Missing Dough'
+  ) OR EXISTS (
+    SELECT 1 FROM v3.setup_mix_records
+    WHERE facility_id = v_facility AND name = 'Synthetic Missing Dough'
+  ) THEN
+    RAISE EXCEPTION 'An unresolved source dependency created a persisted empty recipe';
+  END IF;
+
+  -- The explicit lb source-unit case is covered by the workbook and browser
+  -- tests; this Apply boundary verifies the exact JSON number survives storage.
+  v_summary := jsonb_build_object(
+    'sourceFamily', 'sauce-guides', 'sourceSha256', repeat('9', 64),
+    'parserVersion', 'v1-source-import/2', 'sourceRows', 1,
+    'importedRows', 1, 'skippedRows', 0, 'unresolvedRows', 0
+  );
+  v_result := v3.stage_setup_catalog_import(
+    v_facility, v_actor, 'safety-decimal-source', repeat('9', 64), 'run-templates',
+    jsonb_build_array(jsonb_build_object(
+      'code', 'SYNTH-DECIMAL-SAUCE', 'name', 'Synthetic decimal sauce',
+      'data', jsonb_build_object(
+        'brand', 'Synthetic Brand', 'flavor', 'Decimal',
+        'values', jsonb_build_object(
+          'frontlineRecipeName', 'Synthetic decimal sauce',
+          'frontlineRecipe', jsonb_build_array(jsonb_build_object('ingredient', 'Water', 'lbs', 0.125))
+        )
+      ),
+      'source', jsonb_build_object('workbook', 'synthetic-decimal-sauce.xlsx', 'cell', 'Sauce!C3'),
+      'sourceDetails', jsonb_build_object('synthetic', true, 'unit', 'lb')
+    )),
+    v_summary
+  );
+  v_decimal_import := (v_result->>'importId')::uuid;
+  PERFORM v3.apply_setup_catalog_import(v_facility, v_actor, v_decimal_import);
+  IF NOT EXISTS (
+    SELECT 1 FROM v3.setup_run_template_records
+    WHERE facility_id = v_facility AND code = 'SYNTH-DECIMAL-SAUCE'
+      AND data->'values'->'frontlineRecipe'->0->'lbs' = '0.125'::jsonb
+  ) THEN
+    RAISE EXCEPTION 'An explicit decimal sauce quantity changed during source Apply or persistence';
   END IF;
 
   RAISE NOTICE 'V3 combined setup review persistence checks passed';

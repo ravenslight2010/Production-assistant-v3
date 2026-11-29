@@ -84,6 +84,24 @@ test("maps deterministic spec columns and leaves unsupported recipe columns unre
   assert.match(parsed.unresolvedRows[0].reason, /no approved V3 field mapping/u);
 });
 
+test("a revised synthetic workbook omits removed rows without changing retained identities", () => {
+  const revisionOne = parseSourceWorkbook("spec-sheets", makeWorkbook([["Profiles", [
+    ["Brand", "Flavor", "Sauce oz/pizza"],
+    ["Synthetic Brand", "Classic", 3.5],
+    ["Synthetic Brand", "Saved Manual Flavor", 0.125],
+  ]]]), "synthetic-revision-1.xlsx");
+  const revisionTwo = parseSourceWorkbook("spec-sheets", makeWorkbook([["Profiles", [
+    ["Brand", "Flavor", "Sauce oz/pizza"],
+    ["Synthetic Brand", "Classic", 3.5],
+  ]]]), "synthetic-revision-2.xlsx");
+
+  assert.deepEqual(revisionOne.records.map((entry) => entry.record.data.flavor), [
+    "Classic", "Saved Manual Flavor",
+  ]);
+  assert.deepEqual(revisionTwo.records.map((entry) => entry.record.data.flavor), ["Classic"]);
+  assert.equal(revisionTwo.records[0].record.code, revisionOne.records[0].record.code);
+});
+
 test("parses side-by-side fixed spec blocks and preserves alternate cells for review", () => {
   const parsed = parseSourceWorkbook("spec-sheets", makeWorkbook([["Profiles", [
     ["Acme", "9\" Cheese", "", "", "Acme", "12\" Pepperoni"],
@@ -290,6 +308,22 @@ test("keeps literal sauce base batches when alternate batches and totals contain
   });
   assert.ok(parsed.records[0].sourceDetails.reviewOnly.some((entry) => entry.kind === "formula-total"));
   assert.ok(parsed.records[0].sourceDetails.reviewOnly.some((entry) => entry.kind === "alternate-formula-batch"));
+});
+
+test("preserves an explicit decimal pound amount in a supported sauce workbook", () => {
+  const parsed = parseSourceWorkbook("sauce-guides", makeWorkbook([["Decimal sauce", [
+    ["", "Synthetic Decimal Sauce Procedure"],
+    ["", "Ingredients:"],
+    ["", "Water", 0.125, "lb"],
+    ["", "Oil", 0.25, "lbs"],
+  ]]]), "synthetic-decimal-sauce.xlsx");
+
+  assert.equal(parsed.records.length, 1);
+  assert.deepEqual(parsed.records[0].record.data.values.frontlineRecipe, [
+    { ingredient: "Water", lbs: 0.125 },
+    { ingredient: "Oil", lbs: 0.25 },
+  ]);
+  assert.equal(parsed.records[0].sourceDetails.reviewOnly.length, 0);
 });
 
 test("keeps mixed-unit and experimental sauce tables review-only", () => {
