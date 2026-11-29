@@ -3900,6 +3900,235 @@ paths:
           $ref: "#/components/responses/Error"
         "502":
           $ref: "#/components/responses/Error"
+  /api/v3/qc/references:
+    get:
+      operationId: listQcReferences
+      summary: List versioned exact-text QC references
+      parameters:
+        - in: query
+          name: kind
+          schema:
+            $ref: "#/components/schemas/QcReferenceKind"
+        - in: query
+          name: status
+          schema:
+            type: string
+            enum: [active, withdrawn]
+        - in: query
+          name: query
+          schema:
+            type: string
+            maxLength: 160
+        - in: query
+          name: cursor
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Bounded facility-scoped reference page
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/QcReferences"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "405":
+          $ref: "#/components/responses/Error"
+        "500":
+          $ref: "#/components/responses/Error"
+        "502":
+          $ref: "#/components/responses/Error"
+    post:
+      operationId: publishQcReference
+      summary: Publish or revise exact reference text with a revision fence
+      description: QC manager only. Comparison is literal after NFC and boundary-whitespace trimming only.
+      security:
+        - v3Session: []
+          v3CsrfCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/QcReferencePublishRequest"
+      responses:
+        "200":
+          description: Reference accepted or confirmed by exact retry
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/QcReferenceMutationAccepted"
+        "409":
+          description: Canonical current references for stale-revision review
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/QcReferenceMutationResult"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "405":
+          $ref: "#/components/responses/Error"
+        "413":
+          $ref: "#/components/responses/Error"
+        "415":
+          $ref: "#/components/responses/Error"
+        "500":
+          $ref: "#/components/responses/Error"
+        "502":
+          $ref: "#/components/responses/Error"
+  /api/v3/qc/references/{referenceId}/status:
+    post:
+      operationId: setQcReferenceStatus
+      summary: Withdraw or reactivate a reference with a revision fence
+      security:
+        - v3Session: []
+          v3CsrfCookie: []
+      parameters:
+        - $ref: "#/components/parameters/QcReferenceId"
+        - $ref: "#/components/parameters/CsrfToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/QcReferenceStatusRequest"
+      responses:
+        "200":
+          description: Status accepted or confirmed by exact retry
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/QcReferenceMutationAccepted"
+        "409":
+          description: Canonical current references for stale-revision review
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/QcReferenceMutationResult"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "405":
+          $ref: "#/components/responses/Error"
+        "413":
+          $ref: "#/components/responses/Error"
+        "415":
+          $ref: "#/components/responses/Error"
+        "500":
+          $ref: "#/components/responses/Error"
+        "502":
+          $ref: "#/components/responses/Error"
+  /api/v3/qc/label-checks:
+    post:
+      operationId: recordQcLabelCheck
+      summary: Append an observed shipper-label literal comparison
+      security:
+        - v3Session: []
+          v3CsrfCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/QcLabelCheckRequest"
+      responses:
+        "201":
+          description: Label evidence appended with its exact reference snapshot or non-evaluation reason
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/QcRecordResult"
+        "200":
+          description: Exact retry confirmed without duplicating evidence
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/QcRecordResult"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "405":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+        "413":
+          $ref: "#/components/responses/Error"
+        "415":
+          $ref: "#/components/responses/Error"
+        "500":
+          $ref: "#/components/responses/Error"
+        "502":
+          $ref: "#/components/responses/Error"
+  /api/v3/qc/date-code-checks:
+    post:
+      operationId: recordQcDateCodeCheck
+      summary: Append an observed date-code literal comparison without decoding dates
+      security:
+        - v3Session: []
+          v3CsrfCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/QcDateCodeCheckRequest"
+      responses:
+        "201":
+          description: Date-code evidence appended with its exact reference snapshot or non-evaluation reason
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/QcRecordResult"
+        "200":
+          description: Exact retry confirmed without duplicating evidence
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/QcRecordResult"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "405":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+        "413":
+          $ref: "#/components/responses/Error"
+        "415":
+          $ref: "#/components/responses/Error"
+        "500":
+          $ref: "#/components/responses/Error"
+        "502":
+          $ref: "#/components/responses/Error"
   /api/v3/qc/targets:
     get:
       operationId: getQcTargets
@@ -3981,6 +4210,13 @@ components:
     RunId:
       in: path
       name: runId
+      required: true
+      schema:
+        type: string
+        format: uuid
+    QcReferenceId:
+      in: path
+      name: referenceId
       required: true
       schema:
         type: string
@@ -8832,6 +9068,195 @@ components:
           format: uuid
         details:
           $ref: "#/components/schemas/QcBrixCheckInput"
+    QcReferenceKind:
+      type: string
+      enum: [label, date-code]
+    QcReferenceInput:
+      type: object
+      additionalProperties: false
+      required: [kind, subject, text]
+      properties:
+        kind:
+          $ref: "#/components/schemas/QcReferenceKind"
+        subject:
+          type: string
+          minLength: 1
+          maxLength: 160
+        text:
+          type: string
+          minLength: 1
+          maxLength: 1000
+          description: Exact text; only Unicode NFC and boundary-whitespace trimming are applied.
+    QcReferenceVersion:
+      type: object
+      additionalProperties: false
+      required: [referenceId, kind, subject, text, revision, status, updatedBy, updatedAt]
+      properties:
+        referenceId:
+          type: string
+          format: uuid
+        kind:
+          $ref: "#/components/schemas/QcReferenceKind"
+        subject:
+          type: string
+        text:
+          type: string
+        revision:
+          type: integer
+          minimum: 1
+        status:
+          type: string
+          enum: [active, withdrawn]
+        updatedBy:
+          type: string
+          format: uuid
+        updatedAt:
+          type: string
+          format: date-time
+    QcReference:
+      allOf:
+        - $ref: "#/components/schemas/QcReferenceVersion"
+        - type: object
+          additionalProperties: false
+          required: [createdBy, createdAt, versions]
+          properties:
+            createdBy:
+              type: string
+              format: uuid
+            createdAt:
+              type: string
+              format: date-time
+            versions:
+              type: array
+              items:
+                $ref: "#/components/schemas/QcReferenceVersion"
+    QcReferences:
+      type: object
+      additionalProperties: false
+      required: [references, nextCursor]
+      properties:
+        references:
+          type: array
+          maxItems: 50
+          items:
+            $ref: "#/components/schemas/QcReference"
+        nextCursor:
+          type: [string, "null"]
+    QcReferencePublishRequest:
+      type: object
+      additionalProperties: false
+      required: [requestId, referenceId, expectedRevision, details]
+      properties:
+        requestId:
+          type: string
+          format: uuid
+        referenceId:
+          type: string
+          format: uuid
+        expectedRevision:
+          type: integer
+          minimum: 0
+        details:
+          $ref: "#/components/schemas/QcReferenceInput"
+    QcReferenceStatusRequest:
+      type: object
+      additionalProperties: false
+      required: [requestId, expectedRevision, status]
+      properties:
+        requestId:
+          type: string
+          format: uuid
+        expectedRevision:
+          type: integer
+          minimum: 1
+        status:
+          type: string
+          enum: [active, withdrawn]
+    QcReferenceMutationAccepted:
+      type: object
+      additionalProperties: false
+      required: [outcome, replayed, reference, references, nextCursor]
+      properties:
+        outcome:
+          const: accepted
+        replayed:
+          type: boolean
+        reference:
+          $ref: "#/components/schemas/QcReference"
+        references:
+          type: array
+          items:
+            $ref: "#/components/schemas/QcReference"
+        nextCursor:
+          type: [string, "null"]
+    QcReferenceMutationConflict:
+      type: object
+      additionalProperties: false
+      required: [outcome, replayed, references, nextCursor]
+      properties:
+        outcome:
+          const: conflict
+        replayed:
+          const: false
+        references:
+          type: array
+          items:
+            $ref: "#/components/schemas/QcReference"
+        nextCursor:
+          type: [string, "null"]
+    QcReferenceMutationResult:
+      oneOf:
+        - $ref: "#/components/schemas/QcReferenceMutationAccepted"
+        - $ref: "#/components/schemas/QcReferenceMutationConflict"
+        - $ref: "#/components/schemas/Error"
+    QcLiteralCheckInput:
+      type: object
+      additionalProperties: false
+      required: [subject, observedText, referenceId, expectedReferenceRevision, notes]
+      properties:
+        subject:
+          type: string
+          minLength: 1
+          maxLength: 160
+        observedText:
+          type: string
+          minLength: 1
+          maxLength: 1000
+        referenceId:
+          type: [string, "null"]
+          format: uuid
+        expectedReferenceRevision:
+          type: [integer, "null"]
+          minimum: 1
+        notes:
+          type: string
+          maxLength: 1000
+    QcLabelCheckRequest:
+      type: object
+      additionalProperties: false
+      required: [requestId, runId, details]
+      properties:
+        requestId:
+          type: string
+          format: uuid
+        runId:
+          type: string
+          format: uuid
+        details:
+          $ref: "#/components/schemas/QcLiteralCheckInput"
+    QcDateCodeCheckRequest:
+      type: object
+      additionalProperties: false
+      required: [requestId, runId, details]
+      properties:
+        requestId:
+          type: string
+          format: uuid
+        runId:
+          type: string
+          format: uuid
+        details:
+          $ref: "#/components/schemas/QcLiteralCheckInput"
     QcTargetInput:
       type: object
       additionalProperties: false
@@ -9014,6 +9439,50 @@ components:
               properties:
                 highWaterMark:
                   $ref: "#/components/schemas/QcHighWaterMark"
+    QcLiteralEvaluation:
+      type: object
+      additionalProperties: false
+      required: [comparison, reference, outcome, notEvaluatedReason]
+      properties:
+        comparison:
+          const: literal-nfc-trim
+        reference:
+          oneOf:
+            - $ref: "#/components/schemas/QcReferenceVersion"
+            - type: "null"
+        outcome:
+          type: string
+          enum: [pass, fail, not-evaluated]
+          description: pass/fail means only literal match/mismatch, never a regulatory or shipping conclusion.
+        notEvaluatedReason:
+          oneOf:
+            - type: string
+              enum: [missing, withdrawn, stale, ambiguous, inapplicable]
+            - type: "null"
+    QcLabelCheckRecord:
+      allOf:
+        - $ref: "#/components/schemas/QcRecordBase"
+        - type: object
+          required: [kind, details]
+          properties:
+            kind:
+              const: label-check
+            details:
+              allOf:
+                - $ref: "#/components/schemas/QcLiteralCheckInput"
+                - $ref: "#/components/schemas/QcLiteralEvaluation"
+    QcDateCodeCheckRecord:
+      allOf:
+        - $ref: "#/components/schemas/QcRecordBase"
+        - type: object
+          required: [kind, details]
+          properties:
+            kind:
+              const: date-code-check
+            details:
+              allOf:
+                - $ref: "#/components/schemas/QcLiteralCheckInput"
+                - $ref: "#/components/schemas/QcLiteralEvaluation"
     QcRunRecord:
       oneOf:
         - $ref: "#/components/schemas/QcLotRecord"
@@ -9024,6 +9493,8 @@ components:
         - $ref: "#/components/schemas/QcCleaningRecord"
         - $ref: "#/components/schemas/QcCleaningVerificationRecord"
         - $ref: "#/components/schemas/QcSignOffRecord"
+        - $ref: "#/components/schemas/QcLabelCheckRecord"
+        - $ref: "#/components/schemas/QcDateCodeCheckRecord"
     QcDashboard:
       type: object
       additionalProperties: false

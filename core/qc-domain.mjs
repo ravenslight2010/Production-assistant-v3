@@ -11,6 +11,35 @@ export function hasNewQcEvidenceSinceSignOff(records, signOff) {
   return records.some((record) => record.kind !== "sign-off" && BigInt(record.sequence) > signed);
 }
 
+export function normalizeQcLiteral(value) {
+  if (typeof value !== "string") throw new TypeError("QC literal text must be a string.");
+  return value.normalize("NFC").trim();
+}
+
+export function evaluateQcLiteral({
+  kind, subject, observedText, reference, expectedReferenceRevision, unavailableReason = "missing",
+}) {
+  const expectedKind = kind === "label-check" ? "label" : kind === "date-code-check" ? "date-code" : null;
+  if (!expectedKind) throw new TypeError("Unsupported QC literal check kind.");
+  if (!reference) {
+    if (!["missing", "ambiguous", "withdrawn"].includes(unavailableReason)) throw new TypeError("Invalid unavailable-reference reason.");
+    return { outcome: "not-evaluated", notEvaluatedReason: unavailableReason };
+  }
+  if (reference.kind !== expectedKind || reference.subject !== subject) {
+    return { outcome: "not-evaluated", notEvaluatedReason: "inapplicable" };
+  }
+  if (reference.status === "withdrawn") {
+    return { outcome: "not-evaluated", notEvaluatedReason: "withdrawn" };
+  }
+  if (expectedReferenceRevision !== null && reference.revision !== expectedReferenceRevision) {
+    return { outcome: "not-evaluated", notEvaluatedReason: "stale" };
+  }
+  return {
+    outcome: reference.text === observedText ? "pass" : "fail",
+    notEvaluatedReason: null,
+  };
+}
+
 export function evaluateQcMeasurement({ kind, value, unit, targetKey, target }) {
   if (!['weight-check', 'brix-check'].includes(kind)) throw new TypeError("Unsupported QC measurement kind.");
   if (targetKey === null) {

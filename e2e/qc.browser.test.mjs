@@ -94,7 +94,9 @@ async function installQcApi(context, baseUrl, { access = "manager" } = {}) {
   const writes = [];
   const reads = [];
   let targets = [structuredClone(initialTarget)];
+  let references = [];
   let loseNextLot = false;
+  let loseNextLabel = false;
   let loseNextComponent = false;
   let denyNextSelfVerification = false;
   let actorId = STAFF_ID;
@@ -150,6 +152,10 @@ async function installQcApi(context, baseUrl, { access = "manager" } = {}) {
     if (pathname === "/api/v3/qc/targets" && request.method() === "GET") {
       reads.push(pathname);
       return json(route, { targets });
+    }
+    if (pathname === "/api/v3/qc/references" && request.method() === "GET") {
+      reads.push(pathname);
+      return json(route, { references, nextCursor: null });
     }
     if (pathname === `/api/v3/qc/runs/${RUN_ID}` && request.method() === "GET") {
       reads.push(pathname);
@@ -227,6 +233,92 @@ async function installQcApi(context, baseUrl, { access = "manager" } = {}) {
       receipts.set(body.requestId, response);
       return json(route, response, 201);
     }
+    if (pathname === "/api/v3/qc/references" && request.method() === "POST") {
+      const body = request.postDataJSON();
+      writes.push({ pathname, body });
+      const prior = receipts.get(body.requestId);
+      if (prior) return json(route, { ...prior, replayed: true });
+      const existing = references.find((reference) => reference.referenceId === body.referenceId);
+      if ((existing?.revision ?? 0) !== body.expectedRevision) {
+        return json(route, { outcome: "conflict", replayed: false, references, nextCursor: null }, 409);
+      }
+      const details = {
+        kind: body.details.kind,
+        subject: body.details.subject.normalize("NFC").trim(),
+        text: body.details.text.normalize("NFC").trim(),
+      };
+      const version = {
+        referenceId: body.referenceId, ...details, revision: body.expectedRevision + 1,
+        status: "active", updatedBy: STAFF_ID,
+        updatedAt: `2035-05-01T14:${String(body.expectedRevision + 1).padStart(2, "0")}:00.000Z`,
+      };
+      const reference = {
+        ...version, createdBy: existing?.createdBy ?? STAFF_ID,
+        createdAt: existing?.createdAt ?? version.updatedAt,
+        versions: [version, ...(existing?.versions ?? [])],
+      };
+      references = existing ? references.map((item) => item.referenceId === reference.referenceId ? reference : item)
+        : [...references, reference];
+      const response = { outcome: "accepted", replayed: false, reference, references, nextCursor: null };
+      receipts.set(body.requestId, response);
+      return json(route, response);
+    }
+    const referenceStatusMatch = pathname.match(/^\/api\/v3\/qc\/references\/([0-9a-f-]{36})\/status$/u);
+    if (referenceStatusMatch && request.method() === "POST") {
+      const body = request.postDataJSON();
+      writes.push({ pathname, body });
+      const prior = receipts.get(body.requestId);
+      if (prior) return json(route, { ...prior, replayed: true });
+      const existing = references.find((reference) => reference.referenceId === referenceStatusMatch[1]);
+      if (!existing || existing.revision !== body.expectedRevision || existing.status === body.status) {
+        return json(route, { outcome: "conflict", replayed: false, references, nextCursor: null }, 409);
+      }
+      const version = { ...existing.versions[0], revision: existing.revision + 1, status: body.status,
+        updatedAt: `2035-05-01T15:${String(existing.revision + 1).padStart(2, "0")}:00.000Z` };
+      const reference = { ...existing, ...version, versions: [version, ...existing.versions] };
+      references = references.map((item) => item.referenceId === reference.referenceId ? reference : item);
+      const response = { outcome: "accepted", replayed: false, reference, references, nextCursor: null };
+      receipts.set(body.requestId, response);
+      return json(route, response);
+    }
+    if (["/api/v3/qc/label-checks", "/api/v3/qc/date-code-checks"].includes(pathname) && request.method() === "POST") {
+      const body = request.postDataJSON();
+      writes.push({ pathname, body });
+      const prior = receipts.get(body.requestId);
+      if (prior) return json(route, { ...prior, replayed: true });
+      const kind = pathname.endsWith("label-checks") ? "label-check" : "date-code-check";
+      const expectedKind = kind === "label-check" ? "label" : "date-code";
+      const normalized = {
+        subject: body.details.subject.normalize("NFC").trim(),
+        observedText: body.details.observedText.normalize("NFC").trim(),
+        referenceId: body.details.referenceId, expectedReferenceRevision: body.details.expectedReferenceRevision,
+        notes: body.details.notes.trim(),
+      };
+      const matches = references.filter((reference) => reference.kind === expectedKind && reference.subject === normalized.subject);
+      const selected = normalized.referenceId
+        ? references.find((reference) => reference.referenceId === normalized.referenceId) ?? null
+        : matches.filter((reference) => reference.status === "active").length === 1
+          ? matches.find((reference) => reference.status === "active") : null;
+      const snapshot = selected ? structuredClone(selected.versions[0]) : null;
+      let outcome = "not-evaluated";
+      let notEvaluatedReason = null;
+      if (!snapshot) {
+        const active = matches.filter((reference) => reference.status === "active").length;
+        notEvaluatedReason = normalized.referenceId ? "missing" : active > 1 ? "ambiguous" : matches.length ? "withdrawn" : "missing";
+      } else if (snapshot.kind !== expectedKind || snapshot.subject !== normalized.subject) notEvaluatedReason = "inapplicable";
+      else if (snapshot.status === "withdrawn") notEvaluatedReason = "withdrawn";
+      else if (normalized.expectedReferenceRevision !== null && snapshot.revision !== normalized.expectedReferenceRevision) notEvaluatedReason = "stale";
+      else outcome = snapshot.text === normalized.observedText ? "pass" : "fail";
+      const record = appendRecord(kind, { ...normalized, comparison: "literal-nfc-trim", reference: snapshot,
+        outcome, notEvaluatedReason });
+      const response = { outcome: "accepted", replayed: false, record, ...dashboard() };
+      receipts.set(body.requestId, response);
+      if (loseNextLabel && kind === "label-check") {
+        loseNextLabel = false;
+        return json(route, { error: "Synthetic label-check response loss after commit." }, 500);
+      }
+      return json(route, response, 201);
+    }
     if (pathname === "/api/v3/qc/targets" && request.method() === "POST") {
       const body = request.postDataJSON();
       writes.push({ pathname, body });
@@ -251,11 +343,13 @@ async function installQcApi(context, baseUrl, { access = "manager" } = {}) {
     writes, reads,
     loseNextLot: () => { loseNextLot = true; },
     loseNextComponent: () => { loseNextComponent = true; },
+    loseNextLabel: () => { loseNextLabel = true; },
     denyNextSelfVerification: () => { denyNextSelfVerification = true; },
     actAsReviewer: () => { actorId = REVIEWER_ID; },
     addLotEvidence: () => appendRecord("lot", { productCode: "FLOUR-01", lotNumber: "LATER-EVIDENCE", notes: "" }),
     records: () => records,
     targets: () => targets,
+    references: () => references,
   };
 }
 
@@ -528,5 +622,98 @@ test("QC run verification preserves effective evidence, independent review, exac
     assert.equal(await page.getByRole("button", { name, exact: true }).isDisabled(), true, `${name} must be disabled offline`);
   }
   assert.equal(api.writes.length, writesBeforeOffline, "offline run verification must not issue writes");
+  assert.equal(errors.length, 0, errors.join("\n"));
+});
+
+
+test("QC references and literal advisory checks preserve NFC, conflicts, exact retry, history, and offline lockout", { timeout: 120_000 }, async (t) => {
+  const baseUrl = await serveDist(t);
+  const browser = await openBrowser(t);
+  const context = await browser.newContext({ viewport: { width: 1440, height: 1000 }, serviceWorkers: "block" });
+  const api = await installQcApi(context, baseUrl);
+  const page = await context.newPage();
+  const errors = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  await openQc(page, baseUrl);
+
+  await page.getByRole("tab", { name: "References (0)", exact: true }).click();
+  await page.getByRole("button", { name: "New reference", exact: true }).click();
+  const editor = page.locator('form[aria-label="QC reference editor"]');
+  await editor.getByLabel("Subject", { exact: true }).fill("  Outer shipper  ");
+  await editor.getByRole("textbox", { name: "Exact reference text", exact: true }).fill("  Cafe\u0301 KEEP FROZEN  ");
+  await editor.getByRole("button", { name: "Publish reference", exact: true }).click();
+  await page.getByRole("status").filter({ hasText: "Reference Outer shipper saved at revision 1" }).waitFor();
+  await page.getByText("Café KEEP FROZEN", { exact: true }).first().waitFor();
+  assert.equal(api.references()[0].text, "Café KEEP FROZEN");
+
+  await page.getByRole("tab", { name: "Advisory checks", exact: true }).click();
+  const form = page.locator('form[aria-label="QC advisory label and date-code check"]');
+  await form.getByLabel("Subject", { exact: true }).fill(" Outer shipper ");
+  await form.getByLabel("Observed text", { exact: true }).fill(" Café KEEP FROZEN ");
+  api.loseNextLabel();
+  await form.getByRole("button", { name: "Record literal check", exact: true }).click();
+  await page.getByRole("alert").filter({ hasText: "Synthetic label-check response loss after commit." }).waitFor();
+  const retained = api.writes.at(-1).body;
+  await page.reload();
+  await page.getByRole("heading", { name: "Quality control", exact: true }).waitFor();
+  await page.getByRole("status").filter({ hasText: "One label-check record has not been confirmed." }).waitFor();
+  await page.getByRole("button", { name: "Retry same request", exact: true }).click();
+  await page.getByRole("status").filter({ hasText: /Previous request confirmed by exact retry.*Literal comparison only/ }).waitFor();
+  const attempts = api.writes.filter((entry) => entry.body.requestId === retained.requestId);
+  assert.equal(attempts.length, 2);
+  assert.deepEqual(attempts[0].body, attempts[1].body);
+  assert.equal(api.records().filter((record) => record.kind === "label-check").length, 1);
+  await page.getByRole("tab", { name: "Advisory checks", exact: true }).click();
+  await page.getByText("Literal match only; not a shipping or regulatory decision.", { exact: true }).waitFor();
+
+  await form.getByLabel("Subject", { exact: true }).fill("Outer shipper");
+  await form.getByLabel("Observed text", { exact: true }).fill("café keep frozen");
+  await form.getByRole("button", { name: "Record literal check", exact: true }).click();
+  await page.getByText("Literal mismatch with the captured reference text.", { exact: true }).waitFor();
+  await form.getByLabel("Subject", { exact: true }).fill("Unreferenced label");
+  await form.getByLabel("Observed text", { exact: true }).fill("ANY TEXT");
+  await form.getByRole("button", { name: "Record literal check", exact: true }).click();
+  await page.getByText("No matching active reference exists", { exact: true }).waitFor();
+
+  await page.getByRole("tab", { name: "References (1)", exact: true }).click();
+  await page.getByRole("button", { name: "Revise exact text for Outer shipper", exact: true }).click();
+  await editor.getByRole("textbox", { name: "Exact reference text", exact: true }).fill("FIRST UNAPPLIED");
+  const secondPage = await context.newPage();
+  await openQc(secondPage, baseUrl);
+  await secondPage.getByRole("tab", { name: "References (1)", exact: true }).click();
+  await secondPage.getByRole("button", { name: "Revise exact text for Outer shipper", exact: true }).click();
+  const secondEditor = secondPage.locator('form[aria-label="QC reference editor"]');
+  await secondEditor.getByRole("textbox", { name: "Exact reference text", exact: true }).fill("CANONICAL REVISION");
+  await secondEditor.getByRole("button", { name: "Publish new revision", exact: true }).click();
+  await secondPage.getByRole("status").filter({ hasText: "saved at revision 2" }).waitFor();
+  await editor.getByRole("button", { name: "Publish new revision", exact: true }).click();
+  await page.getByRole("alert").filter({ hasText: "Reference changed before this save" }).waitFor();
+  await page.getByText("CANONICAL REVISION", { exact: true }).first().waitFor();
+  await page.getByRole("button", { name: "Load canonical revision for review", exact: true }).click();
+  await editor.getByRole("button", { name: "Publish new revision", exact: true }).click();
+  await page.getByRole("status").filter({ hasText: "saved at revision 3" }).waitFor();
+  await page.getByText("Immutable version history (3)", { exact: true }).click();
+  assert.equal(await page.getByText("Café KEEP FROZEN", { exact: true }).count(), 1);
+  assert.equal(await page.getByText("CANONICAL REVISION", { exact: true }).count(), 3);
+  await page.getByRole("button", { name: "Withdraw", exact: true }).click();
+  await page.getByRole("status").filter({ hasText: "status withdrawn" }).waitFor();
+  await page.getByRole("button", { name: "Reactivate", exact: true }).click();
+  await page.getByRole("status").filter({ hasText: "status active" }).waitFor();
+  assert.equal(api.references()[0].versions.length, 5);
+
+  for (const viewport of [{ width: 390, height: 844 }, { width: 768, height: 1024 }, { width: 1024, height: 768 }, { width: 1440, height: 1000 }]) {
+    await page.setViewportSize(viewport);
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1),
+      `references must not overflow at ${viewport.width}px`);
+  }
+  const writesBeforeOffline = api.writes.length;
+  await context.setOffline(true);
+  await page.getByText(/Offline read-only view. Showing QC values confirmed/).waitFor();
+  assert.equal(await page.getByRole("button", { name: "New reference", exact: true }).isDisabled(), true);
+  assert.equal(await page.getByRole("button", { name: "Revise exact text for Outer shipper", exact: true }).isDisabled(), true);
+  assert.equal(await page.getByRole("button", { name: "Withdraw", exact: true }).isDisabled(), true);
+  await page.getByRole("tab", { name: "Advisory checks", exact: true }).click();
+  assert.equal(await page.getByRole("button", { name: "Record literal check", exact: true }).isDisabled(), true);
+  assert.equal(api.writes.length, writesBeforeOffline, "offline Slice 3 controls must not issue writes");
   assert.equal(errors.length, 0, errors.join("\n"));
 });

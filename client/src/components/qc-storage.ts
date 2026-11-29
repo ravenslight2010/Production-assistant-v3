@@ -1,5 +1,6 @@
 import {
   isQcDashboard,
+  isQcReference,
   isQcTarget,
   type QcAllergenReviewRequest,
   type QcBrixCheckRequest,
@@ -7,7 +8,12 @@ import {
   type QcCleaningVerificationRequest,
   type QcComponentCheckRequest,
   type QcDashboard,
+  type QcDateCodeCheckRequest,
+  type QcLabelCheckRequest,
   type QcLotRequest,
+  type QcReference,
+  type QcReferencePublishRequest,
+  type QcReferenceStatusRequest,
   type QcSignOffRequest,
   type QcTarget,
   type QcTargetSaveRequest,
@@ -22,6 +28,8 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-
 export interface QcCache {
   dashboard: QcDashboard;
   targets: QcTarget[];
+  references: QcReference[];
+  nextReferenceCursor: string | null;
   cachedAt: string;
 }
 
@@ -34,10 +42,20 @@ export type PendingQcCommand =
   | { channel: "cleaning"; request: QcCleaningRequest }
   | { channel: "cleaning-verification"; recordId: string; request: QcCleaningVerificationRequest }
   | { channel: "sign-off"; runId: string; request: QcSignOffRequest }
-  | { channel: "target"; request: QcTargetSaveRequest };
+  | { channel: "target"; request: QcTargetSaveRequest }
+  | { channel: "reference"; request: QcReferencePublishRequest }
+  | { channel: "reference-status"; referenceId: string; request: QcReferenceStatusRequest }
+  | { channel: "label-check"; request: QcLabelCheckRequest }
+  | { channel: "date-code-check"; request: QcDateCodeCheckRequest };
 
 function object(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function exactKeys(value: Record<string, unknown>, keys: string[]): boolean {
+  const actual = Object.keys(value).sort();
+  const expected = [...keys].sort();
+  return actual.length === expected.length && actual.every((key, index) => key === expected[index]);
 }
 
 function text(value: unknown, maximum = 1000): value is string {
@@ -71,9 +89,39 @@ function validMeasurement(value: unknown, kind: "weight" | "brix"): boolean {
 
 function validPending(value: unknown): value is PendingQcCommand {
   if (!object(value) || !["lot", "weight-check", "brix-check", "component-check", "allergen-review",
-    "cleaning", "cleaning-verification", "sign-off", "target"].includes(String(value.channel))
+    "cleaning", "cleaning-verification", "sign-off", "target", "reference", "reference-status",
+    "label-check", "date-code-check"].includes(String(value.channel))
     || !object(value.request) || !UUID.test(String(value.request.requestId))) return false;
   const request = value.request;
+  if (value.channel === "reference") {
+    return exactKeys(value, ["channel", "request"])
+      && exactKeys(request, ["requestId", "referenceId", "expectedRevision", "details"])
+      && UUID.test(String(request.referenceId)) && Number.isSafeInteger(request.expectedRevision)
+      && Number(request.expectedRevision) >= 0 && object(request.details)
+      && exactKeys(request.details, ["kind", "subject", "text"])
+      && ["label", "date-code"].includes(String(request.details.kind))
+      && text(request.details.subject, 160) && request.details.subject.trim().length > 0
+      && text(request.details.text) && request.details.text.trim().length > 0;
+  }
+  if (value.channel === "reference-status") {
+    return exactKeys(value, ["channel", "referenceId", "request"]) && UUID.test(String(value.referenceId))
+      && exactKeys(request, ["requestId", "expectedRevision", "status"])
+      && Number.isSafeInteger(request.expectedRevision) && Number(request.expectedRevision) >= 1
+      && ["active", "withdrawn"].includes(String(request.status));
+  }
+  if (value.channel === "label-check" || value.channel === "date-code-check") {
+    return exactKeys(value, ["channel", "request"])
+      && exactKeys(request, ["requestId", "runId", "details"]) && UUID.test(String(request.runId))
+      && object(request.details) && exactKeys(request.details,
+        ["subject", "observedText", "referenceId", "expectedReferenceRevision", "notes"])
+      && text(request.details.subject, 160) && request.details.subject.trim().length > 0
+      && text(request.details.observedText) && request.details.observedText.trim().length > 0
+      && (request.details.referenceId === null || UUID.test(String(request.details.referenceId)))
+      && (request.details.expectedReferenceRevision === null
+        || (Number.isSafeInteger(request.details.expectedReferenceRevision)
+          && Number(request.details.expectedReferenceRevision) >= 1))
+      && text(request.details.notes);
+  }
   if (value.channel === "target") {
     return targetKey(request.targetKey) && Number.isSafeInteger(request.expectedRevision)
       && Number(request.expectedRevision) >= 0 && object(request.details)
@@ -121,7 +169,10 @@ export function readQcCache(userId: string, runId: string): QcCache | null {
     const value = JSON.parse(localStorage.getItem(key) ?? "null") as Partial<QcCache> | null;
     if (!value || typeof value.cachedAt !== "string" || !Number.isFinite(Date.parse(value.cachedAt))
       || !isQcDashboard(value.dashboard, runId) || !Array.isArray(value.targets)
-      || !value.targets.every(isQcTarget)) return null;
+      || !value.targets.every(isQcTarget) || !Array.isArray(value.references)
+      || !value.references.every(isQcReference)
+      || !(value.nextReferenceCursor === null || (typeof value.nextReferenceCursor === "string"
+        && /^[A-Za-z0-9_-]+\.[0-9a-f-]{36}$/i.test(value.nextReferenceCursor)))) return null;
     return value as QcCache;
   } catch {
     try { localStorage.removeItem(key); } catch { /* Storage remains unavailable. */ }
@@ -129,10 +180,11 @@ export function readQcCache(userId: string, runId: string): QcCache | null {
   }
 }
 
-export function writeQcCache(userId: string, dashboard: QcDashboard, targets: QcTarget[]): string {
+export function writeQcCache(userId: string, dashboard: QcDashboard, targets: QcTarget[],
+  references: QcReference[], nextReferenceCursor: string | null): string {
   const cachedAt = new Date().toISOString();
   localStorage.setItem(`${CACHE_PREFIX}${userId}:${dashboard.run.id}`, JSON.stringify({
-    dashboard, targets, cachedAt,
+    dashboard, targets, references, nextReferenceCursor, cachedAt,
   } satisfies QcCache));
   return cachedAt;
 }

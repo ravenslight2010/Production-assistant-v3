@@ -1,5 +1,8 @@
 import { createHash } from "node:crypto";
-import { evaluateQcMeasurement, hasNewQcEvidenceSinceSignOff, QC_WEIGHT_UNITS } from "./qc-domain.mjs";
+import {
+  evaluateQcLiteral, evaluateQcMeasurement, hasNewQcEvidenceSinceSignOff,
+  normalizeQcLiteral, QC_WEIGHT_UNITS,
+} from "./qc-domain.mjs";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu;
 const CODE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/u;
@@ -16,9 +19,14 @@ const ALLERGENS = new Set(["milk", "eggs", "fish", "crustacean shellfish", "tree
 const SQL = {
   dashboard: "SELECT v3.get_qc_run_dashboard($1::uuid, $2::uuid) AS result",
   targets: "SELECT v3.get_qc_targets($1::uuid) AS result",
+  references: "SELECT v3.list_qc_references($1::uuid, $2::jsonb, $3::text) AS result",
+  reference: "SELECT v3.publish_qc_reference($1::uuid, $2::text, $3::text, $4::uuid, $5::bigint, $6::jsonb) AS result",
+  referenceStatus: "SELECT v3.set_qc_reference_status($1::uuid, $2::text, $3::text, $4::uuid, $5::bigint, $6::text) AS result",
   lot: "SELECT v3.record_qc_lot($1::uuid, $2::text, $3::text, $4::uuid, $5::jsonb) AS result",
   "weight-check": "SELECT v3.record_qc_weight_check($1::uuid, $2::text, $3::text, $4::uuid, $5::jsonb) AS result",
   "brix-check": "SELECT v3.record_qc_brix_check($1::uuid, $2::text, $3::text, $4::uuid, $5::jsonb) AS result",
+  "label-check": "SELECT v3.record_qc_label_check($1::uuid, $2::text, $3::text, $4::uuid, $5::jsonb) AS result",
+  "date-code-check": "SELECT v3.record_qc_date_code_check($1::uuid, $2::text, $3::text, $4::uuid, $5::jsonb) AS result",
   "component-check": "SELECT v3.record_qc_component_check($1::uuid, $2::text, $3::text, $4::uuid, $5::jsonb) AS result",
   "allergen-review": "SELECT v3.record_qc_allergen_review($1::uuid, $2::text, $3::text, $4::uuid, $5::jsonb) AS result",
   cleaning: "SELECT v3.record_qc_cleaning($1::uuid, $2::text, $3::text, $4::uuid, $5::jsonb) AS result",
@@ -180,6 +188,62 @@ function highWaterMark(value) {
   return value;
 }
 
+function literalText(value, name, max) {
+  if (typeof value !== "string" || CONTROL.test(value)) throw invalid(`${name} contains invalid characters.`);
+  const normalized = normalizeQcLiteral(value);
+  if (normalized.length < 1 || normalized.length > max) throw invalid(`${name} must be from 1 to ${max} characters.`);
+  return normalized;
+}
+
+function normalizeReference(details) {
+  exactKeys(details, ["kind", "subject", "text"]);
+  if (!["label", "date-code"].includes(details.kind)) throw invalid("Choose a label or date-code reference.");
+  return {
+    kind: details.kind,
+    subject: literalText(details.subject, "Reference subject", 160),
+    text: literalText(details.text, "Exact reference text", 1000),
+  };
+}
+
+function normalizeLiteralCheck(details) {
+  exactKeys(details, ["subject", "observedText", "referenceId", "expectedReferenceRevision", "notes"]);
+  const referenceId = details.referenceId === null ? null : uuid(details.referenceId, "referenceId");
+  const revision = details.expectedReferenceRevision;
+  if (revision !== null && (!Number.isSafeInteger(revision) || revision < 1)) {
+    throw invalid("Expected reference revision must be a positive integer or null.");
+  }
+  return {
+    subject: literalText(details.subject, "Check subject", 160),
+    observedText: literalText(details.observedText, "Observed text", 1000),
+    referenceId,
+    expectedReferenceRevision: revision,
+    notes: text(details.notes, "Notes", 1000, { allowEmpty: true }),
+  };
+}
+
+function normalizeReferenceFilters(filters) {
+  if (filters === undefined) filters = {};
+  if (!filters || typeof filters !== "object" || Array.isArray(filters)
+    || Object.keys(filters).some((key) => !["kind", "status", "query"].includes(key))) {
+    throw invalid("The QC reference filters are invalid.");
+  }
+  const kind = filters.kind ?? null;
+  const status = filters.status ?? null;
+  if (kind !== null && !["label", "date-code"].includes(kind)) throw invalid("Reference kind filter is invalid.");
+  if (status !== null && !["active", "withdrawn"].includes(status)) throw invalid("Reference status filter is invalid.");
+  const query = filters.query == null || filters.query === "" ? null
+    : literalText(filters.query, "Reference search", 160);
+  return { kind, status, query };
+}
+
+function referenceCursor(value) {
+  if (value === null || value === undefined) return null;
+  if (typeof value !== "string" || !/^[A-Za-z0-9_-]+\.[0-9a-f-]{36}$/u.test(value) || value.length > 600) {
+    throw invalid("Reference cursor is invalid.");
+  }
+  return value;
+}
+
 function normalizeTarget(details) {
   exactKeys(details, ["kind", "unit", "minimum", "maximum", "active"]);
   if (!["weight", "brix"].includes(details.kind)) throw invalid("Choose a weight or Brix target.");
@@ -283,12 +347,59 @@ function normalizedDetailsMatch(details, normalized) {
     JSON.stringify(details[key]) === JSON.stringify(expected));
 }
 
+function validReferenceVersion(value) {
+  if (!sameKeys(value, ["referenceId", "kind", "subject", "text", "revision", "status", "updatedBy", "updatedAt"])
+    || !UUID.test(value.referenceId) || !["label", "date-code"].includes(value.kind)
+    || !["active", "withdrawn"].includes(value.status) || !Number.isSafeInteger(value.revision)
+    || value.revision < 1 || !UUID.test(value.updatedBy) || !TIMESTAMP.test(value.updatedAt)) return false;
+  try {
+    return value.subject === literalText(value.subject, "Reference subject", 160)
+      && value.text === literalText(value.text, "Reference text", 1000);
+  } catch {
+    return false;
+  }
+}
+
+function validReference(value) {
+  if (!sameKeys(value, ["referenceId", "kind", "subject", "text", "revision", "status", "updatedBy", "updatedAt",
+    "createdBy", "createdAt", "versions"])) return false;
+  const current = Object.fromEntries(
+    ["referenceId", "kind", "subject", "text", "revision", "status", "updatedBy", "updatedAt"]
+      .map((key) => [key, value[key]]));
+  return validReferenceVersion(current)
+    && UUID.test(value.createdBy) && TIMESTAMP.test(value.createdAt) && value.createdAt <= value.updatedAt
+    && Array.isArray(value.versions) && value.versions.length >= 1 && value.versions.every(validReferenceVersion)
+    && value.versions.every((version, index) => version.referenceId === value.referenceId
+      && version.kind === value.kind && version.subject === value.subject
+      && (index === 0 || version.revision < value.versions[index - 1].revision))
+    && value.versions[0].revision === value.revision
+    && Object.entries(current).every(([key, currentValue]) => value.versions[0][key] === currentValue);
+}
+
+function validReferences(value) {
+  return sameKeys(value, ["references", "nextCursor"]) && Array.isArray(value.references)
+    && value.references.length <= 50 && value.references.every(validReference)
+    && (value.nextCursor === null || (typeof value.nextCursor === "string"
+      && /^[A-Za-z0-9_-]+\.[0-9a-f-]{36}$/u.test(value.nextCursor)));
+}
+
+function validReferenceMutation(value, referenceId) {
+  return value && typeof value.replayed === "boolean"
+    && validReferences({ references: value.references, nextCursor: value.nextCursor })
+    && ((value.outcome === "accepted"
+      && sameKeys(value, ["outcome", "replayed", "reference", "references", "nextCursor"])
+      && validReference(value.reference) && value.reference.referenceId === referenceId)
+      || (value.outcome === "conflict" && value.replayed === false
+        && sameKeys(value, ["outcome", "replayed", "references", "nextCursor"])));
+}
+
 function validRecord(value) {
   if (!value || typeof value !== "object" || Array.isArray(value)
     || !UUID.test(value.recordId) || !/^[1-9][0-9]*$/u.test(value.sequence)
     || (value.runId !== null && !UUID.test(value.runId))
     || !["lot", "weight-check", "brix-check", "target-set", "component-check", "allergen-review",
-      "cleaning", "cleaning-verification", "sign-off"].includes(value.kind)
+      "cleaning", "cleaning-verification", "sign-off", "reference-published", "reference-status",
+      "label-check", "date-code-check"].includes(value.kind)
     || !UUID.test(value.actorId)
     || (value.relatedRecordId !== null && !UUID.test(value.relatedRecordId))
     || !TIMESTAMP.test(value.recordedAt)
@@ -300,6 +411,36 @@ function validRecord(value) {
     if (value.kind === "target-set") {
       return value.runId === null && value.relatedRecordId === null && TARGET_KEY.test(value.details.targetKey)
         && Number.isSafeInteger(value.details.revision) && value.details.revision >= 1;
+    }
+    if (value.kind === "reference-published" || value.kind === "reference-status") {
+      return value.runId === null && value.relatedRecordId === null
+        && sameKeys(value.details, ["referenceId", "kind", "subject", "text", "revision", "status"])
+        && validReferenceVersion({ ...value.details, updatedBy: value.actorId, updatedAt: value.recordedAt });
+    }
+    if (value.kind === "label-check" || value.kind === "date-code-check") {
+      if (value.runId === null || value.relatedRecordId !== null || !sameKeys(value.details,
+        ["subject", "observedText", "referenceId", "expectedReferenceRevision", "notes", "comparison",
+          "reference", "outcome", "notEvaluatedReason"])
+        || value.details.comparison !== "literal-nfc-trim"
+        || (value.details.reference !== null && !validReferenceVersion(value.details.reference))) return false;
+      const normalized = normalizeLiteralCheck({
+        subject: value.details.subject,
+        observedText: value.details.observedText,
+        referenceId: value.details.referenceId,
+        expectedReferenceRevision: value.details.expectedReferenceRevision,
+        notes: value.details.notes,
+      });
+      if (!normalizedDetailsMatch(value.details, normalized)) return false;
+      const expected = evaluateQcLiteral({
+        kind: value.kind,
+        subject: value.details.subject,
+        observedText: value.details.observedText,
+        reference: value.details.reference,
+        expectedReferenceRevision: value.details.expectedReferenceRevision,
+        unavailableReason: value.details.notEvaluatedReason,
+      });
+      return value.details.outcome === expected.outcome
+        && value.details.notEvaluatedReason === expected.notEvaluatedReason;
     }
     if (value.kind === "component-check") {
       return value.runId !== null && value.relatedRecordId === null
@@ -445,9 +586,46 @@ export function createQcService({ query }) {
       return execute(SQL.targets, [auth.actorId.toLowerCase()], validTargets);
     },
 
+    async listReferences({ auth, filters, cursor }) {
+      identity(auth, "record-qc");
+      const normalizedFilters = normalizeReferenceFilters(filters);
+      const normalizedCursor = referenceCursor(cursor);
+      return execute(SQL.references, [auth.actorId.toLowerCase(), JSON.stringify(normalizedFilters), normalizedCursor], validReferences);
+    },
+
+    async publishReference({ auth, requestId, referenceId, expectedRevision, details }) {
+      const actor = identity(auth, "manage-qc");
+      const normalizedRequestId = uuid(requestId, "requestId");
+      const normalizedReferenceId = uuid(referenceId, "referenceId");
+      if (!Number.isSafeInteger(expectedRevision) || expectedRevision < 0) throw invalid("Reference revision is invalid.");
+      const normalizedDetails = normalizeReference(details);
+      const requestHash = hashRequest({
+        facilityId: actor.facilityId, actorId: actor.actorId, requestId: normalizedRequestId,
+        referenceId: normalizedReferenceId, expectedRevision, details: normalizedDetails,
+      });
+      return execute(SQL.reference, [actor.actorId, normalizedRequestId, requestHash, normalizedReferenceId,
+        expectedRevision, JSON.stringify(normalizedDetails)], (value) => validReferenceMutation(value, normalizedReferenceId));
+    },
+
+    async setReferenceStatus({ auth, requestId, referenceId, expectedRevision, status }) {
+      const actor = identity(auth, "manage-qc");
+      const normalizedRequestId = uuid(requestId, "requestId");
+      const normalizedReferenceId = uuid(referenceId, "referenceId");
+      if (!Number.isSafeInteger(expectedRevision) || expectedRevision < 1) throw invalid("Reference revision is invalid.");
+      if (!["active", "withdrawn"].includes(status)) throw invalid("Reference status must be active or withdrawn.");
+      const requestHash = hashRequest({
+        facilityId: actor.facilityId, actorId: actor.actorId, requestId: normalizedRequestId,
+        referenceId: normalizedReferenceId, expectedRevision, status,
+      });
+      return execute(SQL.referenceStatus, [actor.actorId, normalizedRequestId, requestHash, normalizedReferenceId,
+        expectedRevision, status], (value) => validReferenceMutation(value, normalizedReferenceId)
+          && (value.outcome !== "accepted" || value.reference.status === status));
+    },
+
     async record({ auth, kind, requestId, runId, details }) {
       const actor = identity(auth, "record-qc");
-      if (!["lot", "weight-check", "brix-check", "component-check", "allergen-review", "cleaning"].includes(kind)) {
+      if (!["lot", "weight-check", "brix-check", "component-check", "allergen-review", "cleaning",
+        "label-check", "date-code-check"].includes(kind)) {
         throw invalid("Unsupported QC record kind.");
       }
       const normalizedRequestId = uuid(requestId, "requestId");
@@ -459,7 +637,9 @@ export function createQcService({ query }) {
         cleaning: normalizeCleaning,
       };
       const normalizedDetails = kind === "weight-check" || kind === "brix-check"
-        ? normalizeMeasurement(kind, details) : normalizers[kind](details);
+        ? normalizeMeasurement(kind, details)
+        : kind === "label-check" || kind === "date-code-check"
+          ? normalizeLiteralCheck(details) : normalizers[kind](details);
       const requestHash = hashRequest({
         facilityId: actor.facilityId, actorId: actor.actorId, requestId: normalizedRequestId,
         kind, runId: normalizedRunId, details: normalizedDetails,

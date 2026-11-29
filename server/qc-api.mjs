@@ -3,6 +3,7 @@ import { createQcService, QcServiceError } from "../core/qc-service.mjs";
 
 const QC_ROOT = "/api/v3/qc";
 const TARGETS_PATH = `${QC_ROOT}/targets`;
+const REFERENCES_PATH = `${QC_ROOT}/references`;
 const RECORD_PATHS = new Map([
   [`${QC_ROOT}/lots`, "lot"],
   [`${QC_ROOT}/weight-checks`, "weight-check"],
@@ -10,10 +11,13 @@ const RECORD_PATHS = new Map([
   [`${QC_ROOT}/component-checks`, "component-check"],
   [`${QC_ROOT}/allergen-reviews`, "allergen-review"],
   [`${QC_ROOT}/cleaning-records`, "cleaning"],
+  [`${QC_ROOT}/label-checks`, "label-check"],
+  [`${QC_ROOT}/date-code-checks`, "date-code-check"],
 ]);
 const DASHBOARD_PATH = /^\/api\/v3\/qc\/runs\/([^/]+)$/u;
 const VERIFICATION_PATH = /^\/api\/v3\/qc\/cleaning-records\/([^/]+)\/verification$/u;
 const SIGN_OFF_PATH = /^\/api\/v3\/qc\/runs\/([^/]+)\/sign-off$/u;
+const REFERENCE_STATUS_PATH = /^\/api\/v3\/qc\/references\/([^/]+)\/status$/u;
 const MAX_BODY_BYTES = 32 * 1024;
 
 class QcApiError extends Error {
@@ -71,6 +75,22 @@ function noQuery(url) {
   if (url.search) throw new QcApiError(400, "This QC route does not support query parameters.");
 }
 
+function referenceQuery(url) {
+  const allowed = new Set(["kind", "status", "query", "cursor"]);
+  for (const key of url.searchParams.keys()) {
+    if (!allowed.has(key)) throw new QcApiError(400, "The QC reference query contains unsupported fields.");
+    if (url.searchParams.getAll(key).length !== 1) throw new QcApiError(400, "QC reference query fields cannot repeat.");
+  }
+  return {
+    filters: {
+      ...(url.searchParams.has("kind") ? { kind: url.searchParams.get("kind") } : {}),
+      ...(url.searchParams.has("status") ? { status: url.searchParams.get("status") } : {}),
+      ...(url.searchParams.has("query") ? { query: url.searchParams.get("query") } : {}),
+    },
+    cursor: url.searchParams.get("cursor"),
+  };
+}
+
 function safeStatus(error) {
   if (error instanceof QcApiError || error instanceof QcServiceError) return error.status;
   return 500;
@@ -95,13 +115,20 @@ export function createQcApi({ pool, authenticate, verifyCsrf, logger = () => {} 
     const dashboardMatch = DASHBOARD_PATH.exec(url.pathname);
     const verificationMatch = VERIFICATION_PATH.exec(url.pathname);
     const signOffMatch = SIGN_OFF_PATH.exec(url.pathname);
+    const referenceStatusMatch = REFERENCE_STATUS_PATH.exec(url.pathname);
     const recordKind = RECORD_PATHS.get(url.pathname);
-    if (url.pathname !== TARGETS_PATH && !recordKind && !dashboardMatch && !verificationMatch && !signOffMatch) return false;
+    if (![TARGETS_PATH, REFERENCES_PATH].includes(url.pathname) && !recordKind && !dashboardMatch
+      && !verificationMatch && !signOffMatch && !referenceStatusMatch) return false;
     try {
       const auth = await authenticate(request);
       if (auth?.verified !== true) throw new QcApiError(401, "Sign in to access QC.");
       if (request.method === "POST" && await verifyCsrf(request, auth) !== true) {
         throw new QcApiError(403, "Refresh your session before changing QC state.");
+      }
+      if (url.pathname === REFERENCES_PATH && request.method === "GET") {
+        const { filters, cursor } = referenceQuery(url);
+        sendJson(response, 200, await service.listReferences({ auth, filters, cursor }));
+        return true;
       }
       noQuery(url);
 
@@ -143,6 +170,26 @@ export function createQcApi({ pool, authenticate, verifyCsrf, logger = () => {} 
         sendJson(response, result.outcome === "conflict" ? 409 : result.replayed ? 200 : 201, result);
         return true;
       }
+      if (referenceStatusMatch && request.method === "POST") {
+        const body = await readJsonBody(request);
+        exactKeys(body, ["requestId", "expectedRevision", "status"]);
+        const result = await service.setReferenceStatus({
+          auth, requestId: body.requestId, referenceId: decodeURIComponent(referenceStatusMatch[1]),
+          expectedRevision: body.expectedRevision, status: body.status,
+        });
+        sendJson(response, result.outcome === "conflict" ? 409 : 200, result);
+        return true;
+      }
+      if (url.pathname === REFERENCES_PATH && request.method === "POST") {
+        const body = await readJsonBody(request);
+        exactKeys(body, ["requestId", "referenceId", "expectedRevision", "details"]);
+        const result = await service.publishReference({
+          auth, requestId: body.requestId, referenceId: body.referenceId,
+          expectedRevision: body.expectedRevision, details: body.details,
+        });
+        sendJson(response, result.outcome === "conflict" ? 409 : 200, result);
+        return true;
+      }
       if (url.pathname === TARGETS_PATH && request.method === "POST") {
         const body = await readJsonBody(request);
         exactKeys(body, ["requestId", "targetKey", "expectedRevision", "details"]);
@@ -154,8 +201,8 @@ export function createQcApi({ pool, authenticate, verifyCsrf, logger = () => {} 
         return true;
       }
 
-      const allowed = dashboardMatch || (url.pathname === TARGETS_PATH && !recordKind)
-        ? (url.pathname === TARGETS_PATH ? "GET, POST" : "GET") : "POST";
+      const allowed = dashboardMatch || ([TARGETS_PATH, REFERENCES_PATH].includes(url.pathname) && !recordKind)
+        ? ([TARGETS_PATH, REFERENCES_PATH].includes(url.pathname) ? "GET, POST" : "GET") : "POST";
       sendJson(response, 405, { error: "This QC method is not allowed." }, { Allow: allowed });
       return true;
     } catch (error) {
@@ -164,7 +211,8 @@ export function createQcApi({ pool, authenticate, verifyCsrf, logger = () => {} 
         logger({
           event: "v3.qc.request_failed",
           method: request.method,
-          route: dashboardMatch ? "qc.dashboard" : url.pathname === TARGETS_PATH ? "qc.targets" : "qc.record",
+          route: dashboardMatch ? "qc.dashboard" : url.pathname === TARGETS_PATH ? "qc.targets"
+            : url.pathname === REFERENCES_PATH || referenceStatusMatch ? "qc.references" : "qc.record",
           errorName: typeof error?.name === "string" ? error.name.slice(0, 80) : "UnknownError",
           requestId: request.v3RequestId ?? randomUUID(),
         });

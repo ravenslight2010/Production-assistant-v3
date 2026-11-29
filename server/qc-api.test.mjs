@@ -152,9 +152,17 @@ test("QC reads and writes require verified capability-holding staff before datab
   });
   assert.equal(target.status, 403);
   assert.equal(recorder.calls.length, 0);
+  for (const [path, body] of [
+    ["/api/v3/qc/references", referenceBody()],
+    [`/api/v3/qc/references/${REFERENCE_ID}/status`, referenceStatusBody()],
+  ]) {
+    const denied = await send(recorder.baseUrl, path, { method: "POST", body });
+    assert.equal(denied.status, 403, path);
+  }
+  assert.equal(recorder.calls.length, 0);
 });
 
-test("QC mutations require CSRF and all QC routes reject query parameters", async (t) => {
+test("QC mutations require CSRF and non-reference reads reject query parameters", async (t) => {
   const denied = await withApi(t, { csrf: false });
   const response = await send(denied.baseUrl, "/api/v3/qc/lots", { method: "POST", body: lotBody(), csrf: false });
   assert.equal(response.status, 403);
@@ -176,6 +184,11 @@ test("QC request envelopes and JSON bodies are strict and bounded", async (t) =>
       requestId: REQUEST_ID, details: { status: "verified", notes: "" }, extra: true,
     }, 400],
     [`/api/v3/qc/runs/${RUN_ID}/sign-off`, { requestId: REQUEST_ID }, 400],
+    ["/api/v3/qc/references", { ...referenceBody(), extra: true }, 400],
+    ["/api/v3/qc/references", { ...referenceBody(), details: { kind: "label" } }, 400],
+    [`/api/v3/qc/references/${RECORD_ID}/status`, { requestId: REQUEST_ID }, 400],
+    ["/api/v3/qc/label-checks", { ...literalBody(), extra: true }, 400],
+    ["/api/v3/qc/date-code-checks", { ...literalBody(), details: { subject: "Outer shipper" } }, 400],
   ];
   for (const [path, body, status] of cases) {
     assert.equal((await send(api.baseUrl, path, { method: "POST", body })).status, status);
@@ -211,6 +224,17 @@ test("QC route methods return explicit 405 responses with Allow headers", async 
   const targetDelete = await send(api.baseUrl, "/api/v3/qc/targets", { method: "DELETE" });
   assert.equal(targetDelete.status, 405);
   assert.equal(targetDelete.headers.get("allow"), "GET, POST");
+  const referenceDelete = await send(api.baseUrl, "/api/v3/qc/references", { method: "DELETE" });
+  assert.equal(referenceDelete.status, 405);
+  assert.equal(referenceDelete.headers.get("allow"), "GET, POST");
+  const referenceStatusRead = await send(api.baseUrl, `/api/v3/qc/references/${RECORD_ID}/status`);
+  assert.equal(referenceStatusRead.status, 405);
+  assert.equal(referenceStatusRead.headers.get("allow"), "POST");
+  for (const path of ["/api/v3/qc/label-checks", "/api/v3/qc/date-code-checks"]) {
+    const recordRead = await send(api.baseUrl, path);
+    assert.equal(recordRead.status, 405, path);
+    assert.equal(recordRead.headers.get("allow"), "POST");
+  }
   const verificationRead = await send(api.baseUrl, `/api/v3/qc/cleaning-records/${RECORD_ID}/verification`);
   assert.equal(verificationRead.status, 405);
   assert.equal(verificationRead.headers.get("allow"), "POST");
@@ -421,4 +445,136 @@ test("malformed QC storage responses fail closed with a safe 502", async (t) => 
   const response = await send(api.baseUrl, "/api/v3/qc/targets");
   assert.equal(response.status, 502);
   assert.deepEqual(await response.json(), { error: "QC storage returned an invalid response." });
+});
+
+
+const REFERENCE_ID = "10000000-0000-4000-8000-000000000009";
+const REFERENCE_VERSION = {
+  referenceId: REFERENCE_ID, kind: "label", subject: "Outer shipper", text: "KEEP FROZEN",
+  revision: 1, status: "active", updatedBy: ACTOR_ID, updatedAt: "2026-11-25T12:00:00.000Z",
+};
+const REFERENCE = {
+  ...REFERENCE_VERSION, createdBy: ACTOR_ID, createdAt: REFERENCE_VERSION.updatedAt,
+  versions: [REFERENCE_VERSION],
+};
+
+function referenceBody() {
+  return {
+    requestId: REQUEST_ID, referenceId: REFERENCE_ID, expectedRevision: 0,
+    details: { kind: "label", subject: "Outer shipper", text: "KEEP FROZEN" },
+  };
+}
+
+function referenceStatusBody() {
+  return { requestId: REQUEST_ID, expectedRevision: 1, status: "withdrawn" };
+}
+
+function literalBody() {
+  return {
+    requestId: REQUEST_ID, runId: RUN_ID,
+    details: {
+      subject: "Outer shipper", observedText: "KEEP FROZEN", referenceId: REFERENCE_ID,
+      expectedReferenceRevision: 1, notes: "",
+    },
+  };
+}
+
+function literalRecord(kind = "label-check", replayed = false) {
+  const item = runRecord(kind, {
+    subject: "Outer shipper", observedText: "KEEP FROZEN", referenceId: REFERENCE_ID,
+    expectedReferenceRevision: 1, notes: "", comparison: "literal-nfc-trim",
+    reference: kind === "date-code-check" ? { ...REFERENCE_VERSION, kind: "date-code" } : REFERENCE_VERSION,
+    outcome: "pass", notEvaluatedReason: null,
+  });
+  return accepted(item, replayed);
+}
+
+test("QC reference listing supports bounded filters and rejects unsupported or repeated fields", async (t) => {
+  const api = await withApi(t, {
+    query: async () => ({ rows: [{ result: { references: [REFERENCE], nextCursor: null } }] }),
+  });
+  const response = await send(api.baseUrl,
+    "/api/v3/qc/references?kind=label&status=active&query=Outer%20shipper&cursor=T3V0ZXI.10000000-0000-4000-8000-000000000009");
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), { references: [REFERENCE], nextCursor: null });
+  assert.match(api.calls[0].text, /list_qc_references/u);
+  assert.deepEqual(JSON.parse(api.calls[0].values[1]), { kind: "label", status: "active", query: "Outer shipper" });
+  assert.equal(api.calls[0].values[2], "T3V0ZXI.10000000-0000-4000-8000-000000000009");
+  for (const path of [
+    "/api/v3/qc/references?facility=other",
+    "/api/v3/qc/references?kind=label&kind=date-code",
+    "/api/v3/qc/references?kind=other",
+    "/api/v3/qc/references?cursor=bad",
+  ]) assert.equal((await send(api.baseUrl, path)).status, 400, path);
+  assert.equal(api.calls.length, 1);
+  const recorder = await withApi(t, { auth: RECORDER,
+    query: async () => ({ rows: [{ result: { references: [], nextCursor: null } }] }) });
+  assert.equal((await send(recorder.baseUrl, "/api/v3/qc/references")).status, 200);
+});
+
+test("QC reference publish and status routes return accepted, replayed, and canonical conflict responses", async (t) => {
+  const withdrawnVersion = { ...REFERENCE_VERSION, revision: 2, status: "withdrawn" };
+  const withdrawn = { ...REFERENCE, ...withdrawnVersion, versions: [withdrawnVersion, REFERENCE_VERSION] };
+  const api = await withApi(t, {
+    query: async (sql) => ({ rows: [{ result: sql.includes("publish_qc_reference")
+      ? { outcome: "accepted", replayed: false, reference: REFERENCE, references: [REFERENCE], nextCursor: null }
+      : { outcome: "accepted", replayed: true, reference: withdrawn, references: [withdrawn], nextCursor: null } }] }),
+  });
+  const published = await send(api.baseUrl, "/api/v3/qc/references", { method: "POST", body: referenceBody() });
+  assert.equal(published.status, 200);
+  assert.equal((await published.json()).reference.referenceId, REFERENCE_ID);
+  const status = await send(api.baseUrl, `/api/v3/qc/references/${REFERENCE_ID}/status`, {
+    method: "POST", body: referenceStatusBody(),
+  });
+  assert.equal(status.status, 200);
+  assert.equal((await status.json()).replayed, true);
+  assert.deepEqual(api.calls[1].values.slice(3), [REFERENCE_ID, 1, "withdrawn"]);
+
+  const conflictApi = await withApi(t, {
+    query: async () => ({ rows: [{ result: {
+      outcome: "conflict", replayed: false, references: [withdrawn], nextCursor: null,
+    } }] }),
+  });
+  for (const [path, body] of [
+    ["/api/v3/qc/references", { ...referenceBody(), expectedRevision: 1 }],
+    [`/api/v3/qc/references/${REFERENCE_ID}/status`, referenceStatusBody()],
+  ]) {
+    const conflict = await send(conflictApi.baseUrl, path, { method: "POST", body });
+    assert.equal(conflict.status, 409, path);
+    assert.deepEqual(await conflict.json(), {
+      outcome: "conflict", replayed: false, references: [withdrawn], nextCursor: null,
+    });
+  }
+});
+
+test("QC label and date-code routes return 201 for evidence and 200 for exact replay", async (t) => {
+  const api = await withApi(t, {
+    query: async (sql) => ({ rows: [{ result: literalRecord(
+      sql.includes("date_code") ? "date-code-check" : "label-check",
+      sql.includes("date_code"),
+    ) }] }),
+  });
+  const created = await send(api.baseUrl, "/api/v3/qc/label-checks", { method: "POST", body: literalBody() });
+  assert.equal(created.status, 201);
+  assert.equal((await created.json()).record.kind, "label-check");
+  assert.match(api.calls[0].text, /record_qc_label_check/u);
+  const replayed = await send(api.baseUrl, "/api/v3/qc/date-code-checks", { method: "POST", body: literalBody() });
+  assert.equal(replayed.status, 200);
+  assert.equal((await replayed.json()).replayed, true);
+  assert.match(api.calls[1].text, /record_qc_date_code_check/u);
+  assert.equal(api.calls[1].query_timeout, 5_000);
+});
+
+test("Every new QC mutation enforces CSRF before reading or writing", async (t) => {
+  const api = await withApi(t, { csrf: false });
+  for (const [path, body] of [
+    ["/api/v3/qc/references", referenceBody()],
+    [`/api/v3/qc/references/${REFERENCE_ID}/status`, referenceStatusBody()],
+    ["/api/v3/qc/label-checks", literalBody()],
+    ["/api/v3/qc/date-code-checks", literalBody()],
+  ]) {
+    const response = await send(api.baseUrl, path, { method: "POST", body, csrf: false });
+    assert.equal(response.status, 403, path);
+  }
+  assert.equal(api.calls.length, 0);
 });

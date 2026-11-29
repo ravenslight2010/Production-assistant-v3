@@ -67,7 +67,7 @@ not establish WebKit or Firefox behavior.
 ## Visual comparisons
 
 `e2e/qc-visual.browser.test.mjs` compares reviewed Chromium baselines. WebKit
-and Firefox skip only the four Chromium image comparisons, not the behavioral
+and Firefox skip only the eight Chromium image comparisons, not the behavioral
 suites.
 
 The fixtures use deterministic API data, frozen time, a pinned Inter font,

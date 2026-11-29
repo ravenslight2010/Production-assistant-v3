@@ -1,7 +1,7 @@
 # V1/V2 non-AI feature matrix
 
 Status: approved target scope with implementation waves; not a claim that every row is complete.
-Last updated: 2026-11-25.
+Last updated: 2026-11-29.
 
 ## Disposition and status vocabulary
 
@@ -108,7 +108,7 @@ Status labels describe this checkout: `ported` means the underlying V2 behavior 
 
 | Feature | V1 behavior | V2 behavior | V3 disposition | Current status |
 |---|---|---|---|---|
-| QC workflow | Planning, recipe review, labels/date codes, verification | Later-phase candidate | `defer`: rebuild against server-owned V3 data | `vertical-slice`: Slices 1–2 ported lots, weights, Brix, reviewed targets, effective-component checks, allergen/staging review, cleaning/independent verification, and high-water-mark sign-off; planning, recipe/label/date verification, and history remain pending |
+| QC workflow | Planning, recipe review, labels/date codes, verification | Later-phase candidate | `defer`: rebuild against server-owned V3 data | `vertical-slice`: Slices 1–3 ported lots, weights, Brix, reviewed targets, effective-component checks, allergen/staging review, cleaning/independent verification, high-water-mark sign-off, versioned exact-text label/date-code references, and literal advisory checks; planning, recipe verification, and history remain pending |
 | Quality history | V1 history and retention views | Later-phase candidate | `defer` | `pending` |
 | Incident reporting and patterns | V1 issue reports and incident panels | Review-incident capability foundation | `defer` | `pending` |
 | Operational reports | V1 reports, insights, handoff digest | Run/inventory/server history foundation | `combine` | `pending` |
@@ -186,3 +186,18 @@ Verified with synthetic accounts/data, pinned Node 24.22.3/pnpm 12.8.1, and disp
 - Real authenticated Chromium/React/PostgreSQL QC journey: **PASS**, including second-manager creation, real component/allergen/cleaning writes, denied self-verification with no persisted verification, independent review, exact actor/time/high-water-mark sign-off, later-evidence `409`, one accepted sign-off only, all five new controls disabled offline, exactly the intended ten run records, and unchanged run status/revision/events.
 - Production build, strict TypeScript, server syntax, generated OpenAPI client byte parity, production dependency audit, no-AI guard, research-safety guard, agent-documentation checker, and diff whitespace check: **PASS**.
 - Slices 1–2 are implemented; Slices 3–7 and their owner gates remain pending. QC remains advisory evidence only. Manual screen-reader and visual-contrast qualification, physical Android/iOS devices, independent V6 review, deployment, and production readiness: **NOT RUN / NOT ESTABLISHED** as applicable. No production database operation, production access, or V1 data access occurred.
+
+## QC Slice 3 verification snapshot — 2026-11-29
+
+Verified with synthetic accounts/data, pinned Node 24.22.3/pnpm 12.8.1, disposable PostgreSQL 15, and `main` reconciled to `d7a2c953b4d1cab76b964ef2801489f5dd7f7df9`:
+
+- Migration `0032` and its paired SQL tests: **PASS** on a fresh chain and on idempotent reapplication/repeated tests. Versioned publication/revision/withdrawal/reactivation, immutable history, exact replay, request-hash and revision conflicts, NFC plus boundary-space normalization, literal case/punctuation/internal-space comparisons, explicit missing/withdrawn/stale/ambiguous/inapplicable non-evaluation, historical exact-text retention, role/facility denial, restricted function grants, evidence/audit/outbox parity, and run/inventory invariance: **PASS**. Date-code text is compared literally; no date decoding or mapping occurs.
+- Focused QC service/HTTP tests: **37 PASS, 0 FAIL**, including canonical reference validation when PostgreSQL JSONB returns object keys in a different order.
+- Public synthetic suite: **482 PASS, 0 FAIL, 6 SKIPPED** out of 488. The six skips require the unprovisioned private source corpus; no new private-workbook fidelity claim is made.
+- Browser behavior/accessibility suites: Chromium **62 PASS, 0 FAIL, 0 SKIPPED**; WebKit **54 PASS, 0 FAIL, 8 SKIPPED**; Firefox **54 PASS, 0 FAIL, 8 SKIPPED**. Each non-Chromium skip is only a reviewed Chromium-specific image comparison. The Slice 3 literal-check/reference journey passed in all three engines. One pre-rebase Firefox inventory `page.goto` timeout passed in isolation and in a repeated complete suite without an application change. On a rebased tree, one source-workbook reconnect attempt raced a disabled file input; enabled-state waits fixed the test, followed by isolated and complete-suite passes.
+- Reviewed Chromium visual comparisons: **8 PASS, 0 FAIL**. Four existing baselines changed intentionally for the longer QC introduction and new tabs; four new reference/advisory desktop/phone baselines were reviewed for clipping, wrapping, overflow, and coherent layouts before acceptance.
+- Real API/PostgreSQL Slice 3 journey: **PASS**, including normalized publication, exact replay, request-hash conflicts, concurrent same-body checks, literal pass/fail and all non-evaluation states, stale-reference readback, immutable version history, operator denial, evidence/audit/outbox parity, unchanged run/inventory authority, and one stored record after post-commit response loss plus exact retry.
+- Real authenticated Chromium/React/PostgreSQL Slice 3 UI journey: **PASS**, including manager publication/revision/withdrawal/reactivation, automatic and explicit reference selection, literal match/mismatch, response-loss/reload/exact retry without duplicate evidence, two-page canonical stale-conflict review, immutable history, offline lockout of every new mutation, responsive layouts, and clean browser/server error assertions.
+- Complete `db/run-local-tests.sh` harness: **PASS** with exit status 0 after sandbox recovery on the final `d7a2c953` reconciliation, including fresh/idempotent migrations, SQL transaction/race tests, real HTTP/PostgreSQL and operational-read integration, authenticated Chromium and WebKit journeys, authenticated QC browser/PostgreSQL coverage, cutover/account lifecycle checks, concurrent QC sign-off/evidence fencing, and the full importer gauntlet. Interrupted and launcher-failed attempts are not counted as passing evidence.
+- Production build, strict TypeScript, server syntax, generated OpenAPI declaration byte parity, blocking production dependency audit, no-AI guard, research-safety guard, and agent-documentation checker: **PASS**.
+- Slices 1–3 are implemented; Slice 4 is next and Slices 4–7 remain pending. QC remains advisory evidence only, with no date generation/decoding, shelf-life or expected-text inference, AI, regulatory conclusion, Hold/Release, or shipping authority. Manual screen-reader and visual-contrast qualification, physical Android/iOS devices, independent V6 review, deployment, and production readiness: **NOT RUN / NOT ESTABLISHED** as applicable. No production database operation, production access, or V1 data access occurred.

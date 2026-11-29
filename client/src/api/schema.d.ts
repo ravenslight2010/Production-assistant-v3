@@ -1730,6 +1730,78 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v3/qc/references": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List versioned exact-text QC references */
+        get: operations["listQcReferences"];
+        put?: never;
+        /**
+         * Publish or revise exact reference text with a revision fence
+         * @description QC manager only. Comparison is literal after NFC and boundary-whitespace trimming only.
+         */
+        post: operations["publishQcReference"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v3/qc/references/{referenceId}/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Withdraw or reactivate a reference with a revision fence */
+        post: operations["setQcReferenceStatus"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v3/qc/label-checks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Append an observed shipper-label literal comparison */
+        post: operations["recordQcLabelCheck"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v3/qc/date-code-checks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Append an observed date-code literal comparison without decoding dates */
+        post: operations["recordQcDateCodeCheck"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v3/qc/targets": {
         parameters: {
             query?: never;
@@ -4300,6 +4372,93 @@ export interface components {
             runId: string;
             details: components["schemas"]["QcBrixCheckInput"];
         };
+        /** @enum {string} */
+        QcReferenceKind: "label" | "date-code";
+        QcReferenceInput: {
+            kind: components["schemas"]["QcReferenceKind"];
+            subject: string;
+            /** @description Exact text; only Unicode NFC and boundary-whitespace trimming are applied. */
+            text: string;
+        };
+        QcReferenceVersion: {
+            /** Format: uuid */
+            referenceId: string;
+            kind: components["schemas"]["QcReferenceKind"];
+            subject: string;
+            text: string;
+            revision: number;
+            /** @enum {string} */
+            status: "active" | "withdrawn";
+            /** Format: uuid */
+            updatedBy: string;
+            /** Format: date-time */
+            updatedAt: string;
+        };
+        QcReference: components["schemas"]["QcReferenceVersion"] & {
+            /** Format: uuid */
+            createdBy: string;
+            /** Format: date-time */
+            createdAt: string;
+            versions: components["schemas"]["QcReferenceVersion"][];
+        };
+        QcReferences: {
+            references: components["schemas"]["QcReference"][];
+            nextCursor: string | null;
+        };
+        QcReferencePublishRequest: {
+            /** Format: uuid */
+            requestId: string;
+            /** Format: uuid */
+            referenceId: string;
+            expectedRevision: number;
+            details: components["schemas"]["QcReferenceInput"];
+        };
+        QcReferenceStatusRequest: {
+            /** Format: uuid */
+            requestId: string;
+            expectedRevision: number;
+            /** @enum {string} */
+            status: "active" | "withdrawn";
+        };
+        QcReferenceMutationAccepted: {
+            /** @constant */
+            outcome: "accepted";
+            replayed: boolean;
+            reference: components["schemas"]["QcReference"];
+            references: components["schemas"]["QcReference"][];
+            nextCursor: string | null;
+        };
+        QcReferenceMutationConflict: {
+            /** @constant */
+            outcome: "conflict";
+            /** @constant */
+            replayed: false;
+            references: components["schemas"]["QcReference"][];
+            nextCursor: string | null;
+        };
+        QcReferenceMutationResult: components["schemas"]["QcReferenceMutationAccepted"] | components["schemas"]["QcReferenceMutationConflict"] | components["schemas"]["Error"];
+        QcLiteralCheckInput: {
+            subject: string;
+            observedText: string;
+            /** Format: uuid */
+            referenceId: string | null;
+            expectedReferenceRevision: number | null;
+            notes: string;
+        };
+        QcLabelCheckRequest: {
+            /** Format: uuid */
+            requestId: string;
+            /** Format: uuid */
+            runId: string;
+            details: components["schemas"]["QcLiteralCheckInput"];
+        };
+        QcDateCodeCheckRequest: {
+            /** Format: uuid */
+            requestId: string;
+            /** Format: uuid */
+            runId: string;
+            details: components["schemas"]["QcLiteralCheckInput"];
+        };
         QcTargetInput: {
             /** @enum {string} */
             kind: "weight" | "brix";
@@ -4387,7 +4546,28 @@ export interface components {
                 highWaterMark: components["schemas"]["QcHighWaterMark"];
             };
         };
-        QcRunRecord: components["schemas"]["QcLotRecord"] | components["schemas"]["QcWeightCheckRecord"] | components["schemas"]["QcBrixCheckRecord"] | components["schemas"]["QcComponentCheckRecord"] | components["schemas"]["QcAllergenReviewRecord"] | components["schemas"]["QcCleaningRecord"] | components["schemas"]["QcCleaningVerificationRecord"] | components["schemas"]["QcSignOffRecord"];
+        QcLiteralEvaluation: {
+            /** @constant */
+            comparison: "literal-nfc-trim";
+            reference: components["schemas"]["QcReferenceVersion"] | null;
+            /**
+             * @description pass/fail means only literal match/mismatch, never a regulatory or shipping conclusion.
+             * @enum {string}
+             */
+            outcome: "pass" | "fail" | "not-evaluated";
+            notEvaluatedReason: ("missing" | "withdrawn" | "stale" | "ambiguous" | "inapplicable") | null;
+        };
+        QcLabelCheckRecord: components["schemas"]["QcRecordBase"] & {
+            /** @constant */
+            kind: "label-check";
+            details: components["schemas"]["QcLiteralCheckInput"] & components["schemas"]["QcLiteralEvaluation"];
+        };
+        QcDateCodeCheckRecord: components["schemas"]["QcRecordBase"] & {
+            /** @constant */
+            kind: "date-code-check";
+            details: components["schemas"]["QcLiteralCheckInput"] & components["schemas"]["QcLiteralEvaluation"];
+        };
+        QcRunRecord: components["schemas"]["QcLotRecord"] | components["schemas"]["QcWeightCheckRecord"] | components["schemas"]["QcBrixCheckRecord"] | components["schemas"]["QcComponentCheckRecord"] | components["schemas"]["QcAllergenReviewRecord"] | components["schemas"]["QcCleaningRecord"] | components["schemas"]["QcCleaningVerificationRecord"] | components["schemas"]["QcSignOffRecord"] | components["schemas"]["QcLabelCheckRecord"] | components["schemas"]["QcDateCodeCheckRecord"];
         QcDashboard: {
             run: components["schemas"]["Run"];
             /** @description Highest confirmed run QC sequence; zero means no QC evidence. */
@@ -4453,6 +4633,7 @@ export interface components {
     };
     parameters: {
         RunId: string;
+        QcReferenceId: string;
         QcRecordId: string;
         ImportId: string;
         CountId: string;
@@ -8205,6 +8386,216 @@ export interface operations {
                     "application/json": components["schemas"]["QcSignOffResult"];
                 };
             };
+            413: components["responses"]["Error"];
+            415: components["responses"]["Error"];
+            500: components["responses"]["Error"];
+            502: components["responses"]["Error"];
+        };
+    };
+    listQcReferences: {
+        parameters: {
+            query?: {
+                kind?: components["schemas"]["QcReferenceKind"];
+                status?: "active" | "withdrawn";
+                query?: string;
+                cursor?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Bounded facility-scoped reference page */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QcReferences"];
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            405: components["responses"]["Error"];
+            500: components["responses"]["Error"];
+            502: components["responses"]["Error"];
+        };
+    };
+    publishQcReference: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["QcReferencePublishRequest"];
+            };
+        };
+        responses: {
+            /** @description Reference accepted or confirmed by exact retry */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QcReferenceMutationAccepted"];
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            405: components["responses"]["Error"];
+            /** @description Canonical current references for stale-revision review */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QcReferenceMutationResult"];
+                };
+            };
+            413: components["responses"]["Error"];
+            415: components["responses"]["Error"];
+            500: components["responses"]["Error"];
+            502: components["responses"]["Error"];
+        };
+    };
+    setQcReferenceStatus: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+            };
+            path: {
+                referenceId: components["parameters"]["QcReferenceId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["QcReferenceStatusRequest"];
+            };
+        };
+        responses: {
+            /** @description Status accepted or confirmed by exact retry */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QcReferenceMutationAccepted"];
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            405: components["responses"]["Error"];
+            /** @description Canonical current references for stale-revision review */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QcReferenceMutationResult"];
+                };
+            };
+            413: components["responses"]["Error"];
+            415: components["responses"]["Error"];
+            500: components["responses"]["Error"];
+            502: components["responses"]["Error"];
+        };
+    };
+    recordQcLabelCheck: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["QcLabelCheckRequest"];
+            };
+        };
+        responses: {
+            /** @description Exact retry confirmed without duplicating evidence */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QcRecordResult"];
+                };
+            };
+            /** @description Label evidence appended with its exact reference snapshot or non-evaluation reason */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QcRecordResult"];
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            405: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+            413: components["responses"]["Error"];
+            415: components["responses"]["Error"];
+            500: components["responses"]["Error"];
+            502: components["responses"]["Error"];
+        };
+    };
+    recordQcDateCodeCheck: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["QcDateCodeCheckRequest"];
+            };
+        };
+        responses: {
+            /** @description Exact retry confirmed without duplicating evidence */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QcRecordResult"];
+                };
+            };
+            /** @description Date-code evidence appended with its exact reference snapshot or non-evaluation reason */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QcRecordResult"];
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            405: components["responses"]["Error"];
+            409: components["responses"]["Error"];
             413: components["responses"]["Error"];
             415: components["responses"]["Error"];
             500: components["responses"]["Error"];

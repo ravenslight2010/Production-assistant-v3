@@ -75,6 +75,48 @@ const records = [
     },
   },
 ];
+const referenceVersions = [
+  {
+    referenceId: "77000000-0000-4000-8000-000000000201", kind: "label", subject: "Outer shipper",
+    text: "KEEP FROZEN", revision: 2, status: "active", updatedBy: STAFF_ID, updatedAt: "2035-05-01T12:04:00.000Z",
+  },
+  {
+    referenceId: "77000000-0000-4000-8000-000000000201", kind: "label", subject: "Outer shipper",
+    text: "KEEP CHILLED", revision: 1, status: "active", updatedBy: STAFF_ID, updatedAt: "2035-05-01T12:00:00.000Z",
+  },
+];
+const reference = {
+  ...referenceVersions[0], createdBy: STAFF_ID, createdAt: "2035-05-01T12:00:00.000Z", versions: referenceVersions,
+};
+const advisoryRecords = [
+  {
+    recordId: "77000000-0000-4000-8000-000000000104", sequence: "104", runId: RUN_ID,
+    actorId: STAFF_ID, relatedRecordId: null, recordedAt: "2035-05-01T12:04:00.000Z", kind: "label-check",
+    details: {
+      subject: "Outer shipper", observedText: "KEEP FROZEN", referenceId: null, expectedReferenceRevision: null,
+      notes: "Matched automatically", comparison: "literal-nfc-trim", reference: referenceVersions[0],
+      outcome: "pass", notEvaluatedReason: null,
+    },
+  },
+  {
+    recordId: "77000000-0000-4000-8000-000000000105", sequence: "105", runId: RUN_ID,
+    actorId: STAFF_ID, relatedRecordId: null, recordedAt: "2035-05-01T12:05:00.000Z", kind: "label-check",
+    details: {
+      subject: "Outer shipper", observedText: "keep frozen", referenceId: reference.referenceId, expectedReferenceRevision: 2,
+      notes: "Case differs", comparison: "literal-nfc-trim", reference: referenceVersions[0],
+      outcome: "fail", notEvaluatedReason: null,
+    },
+  },
+  {
+    recordId: "77000000-0000-4000-8000-000000000106", sequence: "106", runId: RUN_ID,
+    actorId: STAFF_ID, relatedRecordId: null, recordedAt: "2035-05-01T12:06:00.000Z", kind: "date-code-check",
+    details: {
+      subject: "Inner carton", observedText: "02 JUN 2032", referenceId: null, expectedReferenceRevision: null,
+      notes: "No authored reference", comparison: "literal-nfc-trim", reference: null,
+      outcome: "not-evaluated", notEvaluatedReason: "missing",
+    },
+  },
+];
 
 async function serveDist(t) {
   const server = createServer(async (request, response) => {
@@ -104,7 +146,9 @@ function json(route, body, status = 200) {
   return route.fulfill({ status, contentType: "application/json", headers: { "Cache-Control": "no-store" }, body: JSON.stringify(body) });
 }
 
-async function installVisualApi(context) {
+async function installVisualApi(context, workspace) {
+  const visualReferences = ["advisory", "references"].includes(workspace) ? [reference] : [];
+  const visualRecords = workspace === "advisory" ? [...records, ...advisoryRecords] : records;
   await context.route("**/api/v3/**", async (route) => {
     const request = route.request();
     const pathname = new URL(request.url()).pathname;
@@ -114,13 +158,16 @@ async function installVisualApi(context) {
     if (pathname === "/api/v3/auth/bootstrap-status") return json(route, { available: false });
     if (pathname === "/api/v3/runs" && request.method() === "GET") return json(route, { runs: [run] });
     if (pathname === "/api/v3/qc/targets" && request.method() === "GET") return json(route, { targets });
+    if (pathname === "/api/v3/qc/references" && request.method() === "GET") {
+      return json(route, { references: visualReferences, nextCursor: null });
+    }
     if (pathname === `/api/v3/qc/runs/${RUN_ID}` && request.method() === "GET") {
       const component = {
         componentKey: "recipe:0:ingredient:0", componentType: "ingredient", recipeCode: "PIZZA", recipeName: "QC Visual Pizza",
         stationKey: "frontline", productId: null, productCode: "FLOUR-01", productName: "Flour", quantity: "1", unit: "kg",
       };
       return json(route, {
-        run, highWaterMark: "103", records, components: [component],
+        run, highWaterMark: visualRecords.at(-1).sequence, records: visualRecords, components: [component],
         componentSnapshot: {
           productionDate: "2035-05-01", source: "effective-plan", overlayRevision: 0,
           planCode: "PLAN-QC-VISUAL", planName: "QC Visual Plan",
@@ -166,7 +213,7 @@ async function captureQc(t, { name, workspace, viewport }) {
   const context = await browser.newContext({
     viewport, locale: "en-US", timezoneId: "UTC", reducedMotion: "reduce", serviceWorkers: "block",
   });
-  await installVisualApi(context);
+  await installVisualApi(context, workspace);
   const page = await context.newPage();
   await page.clock.install({ time: new Date("2035-05-01T12:05:00.000Z") });
   await page.goto(`${baseUrl}/#qc`, { waitUntil: "domcontentloaded" });
@@ -177,6 +224,16 @@ async function captureQc(t, { name, workspace, viewport }) {
     await page.getByRole("tab", { name: "Targets (2)", exact: true }).click();
     await page.getByRole("heading", { name: "Current targets", exact: true }).waitFor();
     await page.getByRole("cell", { name: "400 to 500 g", exact: true }).waitFor();
+  } else if (workspace === "references") {
+    await page.getByRole("tab", { name: "References (1)", exact: true }).click();
+    await page.getByRole("heading", { name: "Advisory references", exact: true }).waitFor();
+    await page.getByRole("button", { name: "Revise exact text for Outer shipper", exact: true }).click();
+    await page.getByRole("textbox", { name: "Exact reference text", exact: true }).waitFor();
+  } else if (workspace === "advisory") {
+    await page.getByRole("tab", { name: "Advisory checks", exact: true }).click();
+    await page.getByRole("heading", { name: "Recent advisory checks", exact: true }).waitFor();
+    await page.getByText("Literal mismatch with the captured reference text.", { exact: true }).waitFor();
+    await page.getByText("No matching active reference exists", { exact: true }).waitFor();
   } else {
     await page.getByText("103", { exact: true }).waitFor();
     await page.getByText("separate lots", { exact: true }).waitFor();
@@ -215,4 +272,20 @@ test("QC target manager matches its reviewed desktop Chromium baseline", { skip,
 
 test("QC target manager matches its reviewed phone Chromium baseline", { skip, timeout: 60_000 }, async (t) => {
   await captureQc(t, { name: "targets-phone-chromium", workspace: "targets", viewport: { width: 390, height: 844 } });
+});
+
+test("QC reference manager matches its reviewed desktop Chromium baseline", { skip, timeout: 60_000 }, async (t) => {
+  await captureQc(t, { name: "references-desktop-chromium", workspace: "references", viewport: { width: 1440, height: 1000 } });
+});
+
+test("QC reference manager matches its reviewed phone Chromium baseline", { skip, timeout: 60_000 }, async (t) => {
+  await captureQc(t, { name: "references-phone-chromium", workspace: "references", viewport: { width: 390, height: 844 } });
+});
+
+test("QC advisory checks match their reviewed desktop Chromium baseline", { skip, timeout: 60_000 }, async (t) => {
+  await captureQc(t, { name: "advisory-desktop-chromium", workspace: "advisory", viewport: { width: 1440, height: 1000 } });
+});
+
+test("QC advisory checks match their reviewed phone Chromium baseline", { skip, timeout: 60_000 }, async (t) => {
+  await captureQc(t, { name: "advisory-phone-chromium", workspace: "advisory", viewport: { width: 390, height: 844 } });
 });

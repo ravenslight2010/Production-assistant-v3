@@ -7,7 +7,7 @@ constraints and known drift.
 
 ## Status and execution order
 
-As of 2026-11-27, Slices 1–2 are implemented and Slices 3–7 remain approved but
+As of 2026-11-29, Slices 1–3 are implemented and Slices 4–7 remain approved but
 unimplemented. Handle completion as one continuous objective, executed in order:
 
 1. QC evidence foundation, current-run dashboard, lots, weights, Brix, targets.
@@ -27,8 +27,10 @@ mega-commit or begin owner-gated behavior before its decision.
 
 Slice 1 is `0024-qc-evidence-foundation.sql`; Slice 2 is
 `0026-qc-run-verification.sql` because
-`0025-active-runs-and-auto-track-debounce.sql` already occupied `0025`. Later
-plan migrations were shifted to provisional `0027`–`0031` filenames.
+`0025-active-runs-and-auto-track-debounce.sql` already occupied `0025`. Slice 3
+is `0032-qc-advisory-references.sql` because current `main` uses `0027`–`0031`
+for runtime grants and operational/import features. Later plan migration numbers
+remain provisional until freshly inventoried.
 
 Before every migration, inventory current `db/NNNN-*.sql` on freshly fetched
 `main` and choose the next actually available number with a matching `.test.sql`.
@@ -45,9 +47,26 @@ SQL replay/races, typecheck/build, and repository guards passed as detailed in
 sequence high-water mark, not a per-run record count; tests must derive that
 mark from the canonical dashboard/request rather than hard-code it.
 
-The next slice is Slice 3, provisionally `0027-qc-advisory-references.sql`.
-QC-2/QC-3 still gate label/date activation and evaluated comparisons. Manual
-screen-reader/visual-contrast and physical-device qualification remain unrun.
+## Slice 3 verified state — 2026-11-29
+
+Migration `0032-qc-advisory-references.sql`, its paired SQL tests, versioned
+reference API, literal-check API, generated client, reference manager, advisory
+recorder, exact-retry storage, and authenticated real-PostgreSQL journeys are
+implemented. Public tests, the Chromium/WebKit/Firefox browser matrix, eight
+reviewed Chromium visual comparisons, typecheck/build, and repository guards
+passed as detailed in `research/feature-matrix.md`.
+
+On 2026-11-29 the user approved QC-2/QC-3 for manager-authored versioned exact-text
+references and literal comparisons using only NFC plus boundary-space trimming.
+Case, punctuation, and internal spacing remain meaningful. Historical checks
+retain their immutable reference version; missing, withdrawn, stale, ambiguous,
+and inapplicable references remain `not-evaluated` with explicit reasons. Exact
+retries adopt stored outcomes, and reference conflicts return canonical readback.
+
+No date decoding, shelf-life inference, expected-text inference, or regulatory/
+shipping conclusion is authorized or implemented. The next slice is Slice 4.
+Manual screen-reader/visual-contrast and physical-device qualification remain
+unrun; no independent V6 review, deployment, or production readiness is claimed.
 
 ## Owner gates
 

@@ -30,6 +30,11 @@ const initialTarget = {
   targetKey: "browser-dough-weight", kind: "weight", unit: "g", minimum: "400", maximum: "500",
   active: true, revision: 1, updatedBy: STAFF_ID, updatedAt: "2035-05-01T12:00:00.000Z",
 };
+const referenceVersion = {
+  referenceId: "77000000-0000-4000-8000-000000000009", kind: "label", subject: "Outer shipper",
+  text: "KEEP FROZEN", revision: 1, status: "active", updatedBy: STAFF_ID, updatedAt: "2035-05-01T12:00:00.000Z",
+};
+const reference = { ...referenceVersion, createdBy: STAFF_ID, createdAt: referenceVersion.updatedAt, versions: [referenceVersion] };
 const componentSnapshot = {
   productionDate: "2035-05-01", source: "effective-plan", overlayRevision: 0,
   planCode: "PLAN-QC-A11Y", planName: "QC Accessibility Plan",
@@ -124,6 +129,10 @@ async function installQcApi(context, access) {
     if (pathname === "/api/v3/qc/targets" && request.method() === "GET") {
       reads.push(pathname);
       return json(route, { targets });
+    }
+    if (pathname === "/api/v3/qc/references" && request.method() === "GET") {
+      reads.push(pathname);
+      return json(route, { references: [reference], nextCursor: null });
     }
     if (pathname === `/api/v3/qc/runs/${RUN_ID}` && request.method() === "GET") {
       reads.push(pathname);
@@ -365,4 +374,37 @@ test("QC recorder phone run verification and read-only manager guidance have no 
   await page.getByText("QC manager authorization is required for sign-off.", { exact: true }).waitFor();
   assert.equal(await page.getByRole("button", { name: "Sign off current QC evidence", exact: true }).count(), 0);
   await expectNoSeriousAccessibilityViolations(page, "recorder phone run verification");
+});
+
+
+test("QC manager reference list and revision editor have no serious accessibility violations", { timeout: 60_000 }, async (t) => {
+  const { page, baseUrl } = await openPage(t);
+  await openQc(page, baseUrl);
+  await page.getByRole("tab", { name: "References (1)", exact: true }).click();
+  await page.getByRole("heading", { name: "Advisory references", exact: true }).waitFor();
+  await page.getByRole("button", { name: "New reference", exact: true }).click();
+  await page.locator('form[aria-label="QC reference editor"]').waitFor();
+  await expectNoSeriousAccessibilityViolations(page, "manager reference list and editor");
+});
+
+test("QC recorder phone advisory form and status guidance have no serious accessibility violations", { timeout: 60_000 }, async (t) => {
+  const { page, baseUrl } = await openPage(t, { access: "recorder", viewport: { width: 390, height: 844 } });
+  await openQc(page, baseUrl);
+  await page.getByRole("tab", { name: "Advisory checks", exact: true }).click();
+  const form = page.locator('form[aria-label="QC advisory label and date-code check"]');
+  await form.waitFor();
+  await form.getByLabel("Subject", { exact: true }).fill("Outer shipper");
+  await form.getByLabel("Observed text", { exact: true }).fill("KEEP FROZEN");
+  await page.getByText("No label or date-code checks are recorded for this run. Missing evidence is not a pass.", { exact: true }).waitFor();
+  await expectNoSeriousAccessibilityViolations(page, "recorder phone advisory check form");
+});
+
+test("QC recorder read-only references have no serious accessibility violations", { timeout: 60_000 }, async (t) => {
+  const { page, baseUrl } = await openPage(t, { access: "recorder", viewport: { width: 1024, height: 768 } });
+  await openQc(page, baseUrl);
+  await page.getByRole("tab", { name: "References (1)", exact: true }).click();
+  await page.getByText("Read only", { exact: true }).waitFor();
+  assert.equal(await page.getByRole("button", { name: "New reference", exact: true }).count(), 0);
+  assert.equal(await page.getByRole("button", { name: "Revise exact text for Outer shipper", exact: true }).count(), 0);
+  await expectNoSeriousAccessibilityViolations(page, "recorder read-only references");
 });

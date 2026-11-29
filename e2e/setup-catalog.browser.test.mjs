@@ -617,7 +617,9 @@ test("source workbook review gates edits, preserves source summaries on exact re
   assert.equal(api.writes.length, writesBeforeOffline, "offline source review must not issue writes");
   await context.setOffline(false);
   await page.getByText("Server-owned import lifecycle · manage-inventory", { exact: true }).waitFor();
+  await expect(page.getByLabel("Source workbook file", { exact: true })).toBeEnabled();
   await page.getByLabel("Source workbook file", { exact: true }).setInputFiles({ name: "source.xlsx", mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", buffer: Buffer.from("synthetic workbook bytes") });
+  await expect(page.getByRole("button", { name: "Preview workbook", exact: true })).toBeEnabled();
   await page.getByRole("button", { name: "Preview workbook", exact: true }).click();
   await page.getByText(/Deterministic preview loaded\. Nothing has been staged or applied/).waitFor();
   await second.getByLabel("Include", { exact: true }).uncheck();
