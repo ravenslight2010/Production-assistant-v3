@@ -134,6 +134,38 @@ BEGIN
     RAISE EXCEPTION 'Independent Apply changed immutable source revisions';
   END IF;
 
+  -- A combined review is pinned to each source hash and parser version.
+  -- If either source revision changes underneath it, reopening must require
+  -- a fresh review rather than presenting the old approval as current.
+  UPDATE v3.setup_catalog_imports
+  SET result = jsonb_set(result, '{sourceSummary,sourceSha256}', to_jsonb(repeat('d', 64)))
+  WHERE facility_id = v_facility AND id = v_spec_id;
+  v_failed := false;
+  BEGIN
+    PERFORM v3.get_combined_setup_review(v_facility, v_review_id);
+  EXCEPTION WHEN SQLSTATE '40001' THEN
+    v_failed := true;
+  END;
+  IF NOT v_failed THEN
+    RAISE EXCEPTION 'A combined review reopened after its source hash changed.';
+  END IF;
+
+  UPDATE v3.setup_catalog_imports
+  SET result = jsonb_set(result, '{sourceSummary,sourceSha256}', to_jsonb(repeat('b', 64)))
+  WHERE facility_id = v_facility AND id = v_spec_id;
+  UPDATE v3.setup_catalog_imports
+  SET result = jsonb_set(result, '{sourceSummary,parserVersion}', to_jsonb('v1-source-import/1'::text))
+  WHERE facility_id = v_facility AND id = v_spec_id;
+  v_failed := false;
+  BEGIN
+    PERFORM v3.get_combined_setup_review(v_facility, v_review_id);
+  EXCEPTION WHEN SQLSTATE '40001' THEN
+    v_failed := true;
+  END;
+  IF NOT v_failed THEN
+    RAISE EXCEPTION 'A combined review reopened after its parser version changed.';
+  END IF;
+
   RAISE NOTICE 'V3 combined setup review persistence checks passed';
 END
 $$;
