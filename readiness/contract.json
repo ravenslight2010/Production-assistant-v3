@@ -1,6 +1,7 @@
 {
-  "version": "v3-readiness/2",
+  "version": "v3-readiness/3",
   "publicPrReview": "automated",
+  "publicMainReview": "automated",
   "evidenceVersion": "v3-readiness-evidence/1",
   "repository": "ravenslight2010/Production-assistant-v3",
   "requiredLanes": ["contract", "public", "database", "chromium", "firefox", "webkit", "windows", "dependencies", "static-security", "coverage", "private-workbooks"],
@@ -33,7 +34,7 @@
     "QC advisory checks match their reviewed phone Chromium baseline"
   ],
   "requiredGaps": [
-    {"id": "independent-review-controls", "owner": "repository-administrator", "reason": "Enforce required PR statuses and independent protected-qualification approval. Ordinary PR coverage intentionally uses automated checks without a second reviewer."},
+    {"id": "independent-review-controls", "owner": "repository-administrator", "reason": "Enforce required public statuses and independent protected-qualification approval. Public PR and main coverage intentionally use automated checks without a second reviewer."},
     {"id": "private-isolation-rehearsal", "owner": "repository-administrator", "reason": "Protected controller, independent exact-revision approval, network/filesystem isolation and cancellation cleanup require provisioning and witnessed rehearsal."}
   ]
 }

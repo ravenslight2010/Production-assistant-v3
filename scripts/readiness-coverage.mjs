@@ -29,8 +29,11 @@ export function discover(root = ".") {
 export function registeredFiles(registry) {
   return Object.entries(registry.groups).flatMap(([dir, names]) => names.map((name) => `${dir}/${name}`)).sort();
 }
-export function requiresIndependentCoverageReview(context, contract) {
-  return !(contract.publicPrReview === "automated" && context.event === "pull_request");
+export function requiresIndependentCoverageReview(context, contract, ref) {
+  if (contract.publicPrReview === "automated" && context.event === "pull_request") return false;
+  if (contract.publicMainReview === "automated" && ref === "refs/heads/main"
+    && ["push", "workflow_dispatch"].includes(context.event)) return false;
+  return true;
 }
 export function retirementProblems(previous, current, reviewed, { requireIndependentReview = true } = {}) {
   if (!previous) return [];
@@ -135,7 +138,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.ar
       process.exit(problems.length ? 1 : 0);
     }
     const context = sourceContext();
-    const requireIndependentReview = requiresIndependentCoverageReview(context, contract);
+    const requireIndependentReview = requiresIndependentCoverageReview(context, contract, process.env.GITHUB_REF);
     const reviewed = requireIndependentReview ? await hasIndependentReview(context) : false;
     let previous = null;
     try { previous = JSON.parse(execFileSync("git", ["show", `${base}:readiness/coverage.json`], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] })); } catch { /* first register introduction */ }

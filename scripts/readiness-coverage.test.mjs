@@ -71,25 +71,41 @@ test("test or capability retirement needs a substantive record and independent r
   assert.ok(retirementProblems(registry, current, false).length);
   assert.deepEqual(retirementProblems(registry, current, true), []);
 });
-test("owner-approved automated PR policy never waives protected or main review", () => {
+test("automated public coverage is opt-in for PRs and main without granting protected approval", () => {
   const policy = { publicPrReview: "automated" };
   assert.equal(requiresIndependentCoverageReview({ event: "pull_request" }, policy), false);
   for (const event of ["push", "workflow_dispatch", "pull_request_target", "local"]) {
-    assert.equal(requiresIndependentCoverageReview({ event }, policy), true);
+    assert.equal(requiresIndependentCoverageReview({ event }, policy, "refs/heads/main"), true);
   }
   assert.equal(requiresIndependentCoverageReview({ event: "pull_request" }, {}), true);
+  const publicPolicy = { ...policy, publicMainReview: "automated" };
+  for (const event of ["push", "workflow_dispatch"]) {
+    assert.equal(requiresIndependentCoverageReview({ event }, publicPolicy, "refs/heads/main"), false);
+    for (const ref of [undefined, "refs/heads/feature", "refs/tags/main", "refs/pull/1/merge"]) {
+      assert.equal(requiresIndependentCoverageReview({ event }, publicPolicy, ref), true);
+    }
+  }
+  for (const event of ["pull_request_target", "schedule", "local", undefined]) {
+    assert.equal(requiresIndependentCoverageReview({ event }, publicPolicy, "refs/heads/main"), true);
+  }
+  assert.equal(requiresIndependentCoverageReview({ event: "push" },
+    { ...policy, publicMainReview: "unexpected" }, "refs/heads/main"), true);
+  assert.equal(requiresIndependentCoverageReview({ event: "pull_request" },
+    { publicMainReview: "automated" }, "refs/heads/main"), true);
+  const requireIndependentReview = requiresIndependentCoverageReview(
+    { event: "push" }, publicPolicy, "refs/heads/main");
   const f = fixture("api");
   f.declaration.entries[0].mode = "existing-coverage";
-  assert.deepEqual(impactProblems({ ...f, reviewed: false, requireIndependentReview: false }), []);
+  assert.deepEqual(impactProblems({ ...f, reviewed: false, requireIndependentReview }), []);
   assert.ok(impactProblems({ ...f, reviewed: false }).includes("review-required:api"));
   f.declaration.entries[0].invariants = ["unregistered"];
-  assert.ok(impactProblems({ ...f, requireIndependentReview: false }).includes("invalid-impact:api"));
+  assert.ok(impactProblems({ ...f, requireIndependentReview }).includes("invalid-impact:api"));
   const current = structuredClone(registry);
   current.groups.tests = current.groups.tests.slice(1);
-  assert.ok(retirementProblems(registry, current, false, { requireIndependentReview: false }).length);
+  assert.ok(retirementProblems(registry, current, false, { requireIndependentReview }).length);
   current.retirements = [{ type: "test", id: "tests/api.test.mjs",
     reason: "The retired API is covered by the documented replacement contract and its assertions." }];
-  assert.deepEqual(retirementProblems(registry, current, false, { requireIndependentReview: false }), []);
+  assert.deepEqual(retirementProblems(registry, current, false, { requireIndependentReview }), []);
   assert.ok(retirementProblems(registry, current, false).includes("retirement-review-required:tests/api.test.mjs"));
 });
 test("independent review is exact-head, nonauthor, maintainer approval, never a local flag", async () => {
