@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
 import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
@@ -48,9 +47,7 @@ async function openBrowser(t, viewport) {
   const engineName = process.env.BROWSER_ENGINE ?? "chromium";
   assert.ok(["chromium", "webkit", "firefox"].includes(engineName), `Unsupported browser engine: ${engineName}`);
   const engine = { chromium, webkit, firefox }[engineName];
-  const executablePath = engineName === "chromium"
-    ? process.env.CHROMIUM_PATH || execFileSync("which", ["chromium"], { encoding: "utf8" }).trim()
-    : undefined;
+  const executablePath = engineName === "chromium" ? process.env.CHROMIUM_PATH : undefined;
   const browser = await engine.launch({
     headless: true,
     ...(executablePath ? { executablePath } : {}),
