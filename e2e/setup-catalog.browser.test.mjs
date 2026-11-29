@@ -152,7 +152,16 @@ function combinedProjection(importIds, imports, replayed = false) {
   };
 }
 
-async function installSetupApi(context, baseUrl, { manager = true, seedSetup2 = false } = {}) {
+async function installSetupApi(context, baseUrl, {
+  manager = true,
+  seedSetup2 = false,
+  seedRecipeFamilies = false,
+  scheduleCatalogUnavailable = false,
+  scheduleTemplates = [{
+    code: "TEMPLATE-HOUSE", name: "House template", brand: "Browser Brand", flavor: "Plain",
+    values: { doughRecipeName: "House Dough" },
+  }],
+} = {}) {
   const imports = new Map();
   const requests = new Map();
   const setupRequests = [];
@@ -191,6 +200,16 @@ async function installSetupApi(context, baseUrl, { manager = true, seedSetup2 = 
         },
       },
     });
+    if (seedRecipeFamilies) {
+      appliedRecords.set("run-calc-frontline-recipe-presets", {
+        code: "run-calc-frontline-recipe-presets", name: "run-calc-frontline-recipe-presets",
+        data: { key: "run-calc-frontline-recipe-presets", value: { "House Sauce": { rows: [], enabled: true } } },
+      });
+      appliedRecords.set("run-calc-cheese-recipe-presets", {
+        code: "run-calc-cheese-recipe-presets", name: "run-calc-cheese-recipe-presets",
+        data: { key: "run-calc-cheese-recipe-presets", value: { "House Cheese": { rows: [], enabled: true } } },
+      });
+    }
   }
 
   await context.addCookies([{ name: "v3_csrf", value: CSRF_TOKEN, url: baseUrl }]);
@@ -206,15 +225,15 @@ async function installSetupApi(context, baseUrl, { manager = true, seedSetup2 = 
       });
     }
     if (path === "/api/v3/auth/bootstrap-status" && method === "GET") return json(route, { available: false });
-    if (path === "/api/v3/schedules/catalog" && method === "GET") return json(route, {
-      products: [{ code: "PIZZA", name: "Browser Pizza", productionSetups: [{ code: "LINE", name: "Browser Line" }] }],
-      templates: [{
-        code: "TEMPLATE-HOUSE", name: "House template", brand: "Browser Brand", flavor: "Plain",
-        values: { doughRecipeName: "House Dough" },
-      }],
-      productionStartTime: "08:00",
-      timeZone: "America/Chicago",
-    });
+    if (path === "/api/v3/schedules/catalog" && method === "GET") {
+      if (scheduleCatalogUnavailable) return json(route, { error: "Synthetic schedule catalog outage." }, 503);
+      return json(route, {
+        products: [{ code: "PIZZA", name: "Browser Pizza", productionSetups: [{ code: "LINE", name: "Browser Line" }] }],
+        templates: scheduleTemplates,
+        productionStartTime: "08:00",
+        timeZone: "America/Chicago",
+      });
+    }
     if (path === "/api/v3/imports" && method === "GET") {
       assert.equal(url.searchParams.get("limit"), "50");
       return json(route, { imports: [...masterImports.values()].map((item) => {
@@ -848,7 +867,7 @@ test("named recipe variants stage canonically and legacy allergens require expli
   await catalog.getByText("run-calc-dough-recipe-presets", { exact: true }).first().waitFor();
   await catalog.getByText("TEMPLATE-HOUSE", { exact: true }).waitFor();
   await catalog.getByRole("button", { name: "Edit recipes", exact: true }).click();
-  await page.getByText(/Renaming a recipe does not update template fields/u).waitFor();
+  await page.getByText(/If a published template uses the exact name, the rename is blocked/u).waitFor();
   await page.getByLabel("Search named recipes", { exact: true }).fill("missing recipe");
   await page.getByText("No named recipes match this search.", { exact: true }).waitFor();
   await page.getByLabel("Search named recipes", { exact: true }).fill("House");
@@ -887,6 +906,141 @@ test("named recipe variants stage canonically and legacy allergens require expli
   await page.getByLabel("wheat", { exact: true }).check();
   await page.getByLabel("Allergen mapping reviewed", { exact: true }).check();
   await ingredients.getByRole("button", { name: "Cancel", exact: true }).click();
+  assert.deepEqual(errors, []);
+  await context.close();
+});
+
+test("recipe workspace blocks exact linked names for dough, sauce, and cheese", { timeout: 60_000 }, async (t) => {
+  const baseUrl = await serveDist(t);
+  const context = await openBrowser(t);
+  const api = await installSetupApi(context, baseUrl, {
+    seedSetup2: true,
+    seedRecipeFamilies: true,
+    scheduleTemplates: [
+      { code: "DOUGH-AM", name: "Morning dough guide", brand: "Browser Brand", flavor: "Plain", values: { doughRecipeName: "House Dough" } },
+      { code: "DOUGH-PM", name: "Evening dough guide", brand: "Browser Brand", flavor: "Plain", values: { doughRecipeName: "House Dough" } },
+      { code: "DOUGH-OTHER", name: "Other dough guide", brand: "Browser Brand", flavor: "Plain", values: { doughRecipeName: "House Dough Extended" } },
+      { code: "SAUCE-GUIDE", name: "Sauce guide", brand: "Browser Brand", flavor: "Plain", values: { frontlineRecipeName: "House Sauce" } },
+      { code: "CHEESE-GUIDE", name: "Cheese guide", brand: "Browser Brand", flavor: "Plain", values: { app4CheeseRecipeName: "House Cheese" } },
+    ],
+  });
+  const page = await context.newPage();
+  const errors = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  await page.goto(`${baseUrl}/#setup`);
+
+  const cases = [
+    { family: "Dough", oldName: "House Dough", nextName: "Renamed Dough", expected: ["DOUGH-AM", "DOUGH-PM"], field: "Named dough recipe" },
+    { family: "Sauce", oldName: "House Sauce", nextName: "Renamed Sauce", expected: ["SAUCE-GUIDE"], field: "Named sauce recipe" },
+    { family: "Cheese", oldName: "House Cheese", nextName: "Renamed Cheese", expected: ["CHEESE-GUIDE"], field: "Cheese applicator 4 named recipe" },
+  ];
+
+  for (const item of cases) {
+    await page.getByRole("button", { name: new RegExp(`${item.family} recipes`, "u") }).click();
+    const catalog = page.getByRole("region", { name: `${item.family} recipes`, exact: true });
+    const references = catalog.getByRole("region", { name: "Published recipe references", exact: true });
+    for (const code of item.expected) await references.getByText(code, { exact: true }).waitFor();
+    if (item.family === "Dough") {
+      await expect(references.getByText("Other dough guide", { exact: false })).toHaveCount(0);
+    }
+    await catalog.getByRole("button", { name: "Edit recipes", exact: true }).click();
+    const recipe = catalog.getByRole("article", { name: "Named recipe 1", exact: true });
+    await recipe.getByLabel("Recipe name", { exact: true }).fill(item.nextName);
+    const warning = page.getByRole("alert", { name: "Recipe rename blocked", exact: true });
+    for (const code of item.expected) await warning.getByText(code, { exact: false }).waitFor();
+    await warning.getByText(item.field, { exact: false }).first().waitFor();
+    assert.equal(await catalog.getByRole("button", { name: "Resolve template links first", exact: true }).isDisabled(), true);
+    await catalog.getByRole("button", { name: "Cancel", exact: true }).click();
+  }
+
+  assert.deepEqual(api.writes, [], "linked recipe renames must not stage or apply writes");
+  assert.deepEqual(errors, []);
+  await context.close();
+});
+
+test("CSV recipe renames are blocked before their setup review can be applied", { timeout: 60_000 }, async (t) => {
+  const baseUrl = await serveDist(t);
+  const context = await openBrowser(t);
+  const api = await installSetupApi(context, baseUrl, { seedSetup2: true });
+  const page = await context.newPage();
+  const errors = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  await page.goto(`${baseUrl}/#setup`);
+  await page.locator("#setup-catalog-family").selectOption("manager-lists");
+  const csv = 'key,value_json\nrun-calc-dough-recipe-presets,"{""value"":{""Renamed Dough"":{""rows"":[],""enabled"":true}}}"\n';
+  await page.getByLabel("Setup CSV file", { exact: true }).setInputFiles({
+    name: "renamed-recipe.csv", mimeType: "text/csv", buffer: Buffer.from(csv),
+  });
+  await page.getByRole("button", { name: "Review and stage CSV", exact: true }).click();
+  const review = page.getByRole("region", { name: "Setup import review", exact: true });
+  await review.getByLabel("Values for run-calc-dough-recipe-presets", { exact: true }).waitFor();
+  await review.getByRole("button", { name: "Apply reviewed import", exact: true }).click();
+  await page.getByText(/Cannot apply this recipe rename while published templates use the old name/u).waitFor();
+  await page.getByText("House template (TEMPLATE-HOUSE) — Named dough recipe (“House Dough”)", { exact: false }).waitFor();
+  assert.equal(api.imports.get(IMPORT_ID).status, "staged", "the canonical review remains staged and unapplied");
+  assert.deepEqual(api.appliedRecords.get("run-calc-dough-recipe-presets").data.value, {
+    "House Dough": {
+      rows: [{ ingredient: "Bread flour", lbs: 50 }], brand: "Browser Brand", flavors: ["Plain"], notes: "Base recipe",
+      enabled: true, isPremadeCrust: false, doughballWeightOz: 8, doughballsPerTray: 24,
+      doughballVariants: [{ label: "Regular", weightOz: 8, perTray: 24, customers: [{ brand: "Browser Brand", flavor: "Plain" }] }],
+    },
+  });
+  assert.equal(api.writes.some((write) => write.includes("/apply")), false, "blocked CSV rename must not apply the import");
+  assert.deepEqual(errors, []);
+  await context.close();
+});
+
+test("recipe renames fail closed when published templates cannot be checked", { timeout: 30_000 }, async (t) => {
+  const baseUrl = await serveDist(t);
+  const context = await openBrowser(t);
+  const api = await installSetupApi(context, baseUrl, { seedSetup2: true, scheduleCatalogUnavailable: true });
+  const page = await context.newPage();
+  const errors = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  await page.goto(`${baseUrl}/#setup`);
+  await page.getByRole("button", { name: /Dough recipes/u }).click();
+  const catalog = page.getByRole("region", { name: "Dough recipes", exact: true });
+  await catalog.getByRole("region", { name: "Published recipe references", exact: true }).getByText("Unavailable", { exact: true }).waitFor();
+  await catalog.getByRole("button", { name: "Edit recipes", exact: true }).click();
+  const recipe = catalog.getByRole("article", { name: "Named recipe 1", exact: true });
+  await recipe.getByLabel("Recipe name", { exact: true }).fill("Renamed Dough");
+  const warning = page.getByRole("alert", { name: "Recipe rename blocked", exact: true });
+  await warning.getByText(/references could not be checked/u).waitFor();
+  assert.equal(await catalog.getByRole("button", { name: "Resolve template links first", exact: true }).isDisabled(), true);
+  assert.deepEqual(api.writes, []);
+  assert.deepEqual(errors, []);
+  await context.close();
+});
+
+test("unlinked recipe names remain editable through the existing staged review", { timeout: 30_000 }, async (t) => {
+  const baseUrl = await serveDist(t);
+  const context = await openBrowser(t);
+  const api = await installSetupApi(context, baseUrl, {
+    seedSetup2: true,
+    scheduleTemplates: [{
+      code: "NEAR-NAME-GUIDE", name: "Other dough guide", brand: "Browser Brand", flavor: "Plain",
+      values: { doughRecipeName: "House Dough Extended" },
+    }],
+  });
+  const page = await context.newPage();
+  const errors = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  await page.goto(`${baseUrl}/#setup`);
+  await page.getByRole("button", { name: /Dough recipes/u }).click();
+  const catalog = page.getByRole("region", { name: "Dough recipes", exact: true });
+  const references = catalog.getByRole("region", { name: "Published recipe references", exact: true });
+  await references.getByText("No exact published run-template reference", { exact: false }).waitFor();
+  await catalog.getByRole("button", { name: "Edit recipes", exact: true }).click();
+  const recipe = catalog.getByRole("article", { name: "Named recipe 1", exact: true });
+  await recipe.getByLabel("Recipe name", { exact: true }).fill("House Dough 2");
+  const stageButton = catalog.getByRole("button", { name: "Stage typed edit", exact: true });
+  await expect(stageButton).toBeEnabled();
+  await stageButton.click();
+  const review = page.getByRole("region", { name: "Setup import review", exact: true });
+  await review.getByLabel("Values for run-calc-dough-recipe-presets", { exact: true }).waitFor();
+  assert.equal(api.imports.get(IMPORT_ID).status, "staged");
+  assert.equal(api.appliedRecords.get("run-calc-dough-recipe-presets").data.value["House Dough"] !== undefined, true);
+  assert.equal(api.writes.some((write) => write.includes("/apply")), false);
   assert.deepEqual(errors, []);
   await context.close();
 });

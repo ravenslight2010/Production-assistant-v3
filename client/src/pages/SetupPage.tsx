@@ -8,9 +8,11 @@ import {
   ApiError,
   createCombinedSetupReview,
   getCombinedSetupReview,
+  getScheduleCatalog,
   getSetupCatalogImport,
   getSetupImport,
   listCombinedSetupReviews,
+  listSetupCatalogRecords,
   listSetupCatalogImports,
   listSetupImports,
   saveReviewedDieDefault,
@@ -24,6 +26,7 @@ import {
   type SetupCatalogDetail,
   type SetupCatalogFamily,
   type SetupCatalogHistoryItem,
+  type SetupCatalogListedRecord,
   type SetupCatalogStageRequest,
   type SetupImportActionResult,
   type SetupImportDetail,
@@ -39,6 +42,13 @@ import { SourceWorkbookImport } from "../components/SourceWorkbookImport";
 import { CombinedSetupReviewPanel } from "../components/CombinedSetupReview";
 import { CatalogRecordEditor, MasterRecordEditor } from "../components/CatalogRecordEditor";
 import { ReviewedDieDefaults } from "../components/ReviewedDieDefaults";
+import {
+  describeRecipeTemplateReference,
+  findRecipeTemplateReferences,
+  removedRecipeNames,
+  RECIPE_PRESET_KEYS,
+  type RecipeTemplateReference,
+} from "../recipe-template-links";
 
 const FAMILY_LABELS: Record<SetupCatalogFamily, string> = {
   ingredients: "Ingredients and allergens",
@@ -63,6 +73,48 @@ const templates = setupCatalogCsvTemplates as Record<SetupCatalogFamily, CsvTemp
 
 function message(cause: unknown, fallback: string): string {
   return cause instanceof Error ? cause.message : fallback;
+}
+
+async function listAllSetupCatalogRecords(family: SetupCatalogFamily): Promise<SetupCatalogListedRecord[]> {
+  const records: SetupCatalogListedRecord[] = [];
+  const seenCursors = new Set<string>();
+  let cursor: string | null = null;
+  while (true) {
+    const page = await listSetupCatalogRecords(family, cursor);
+    records.push(...page.records);
+    if (page.nextCursor === null) return records;
+    if (seenCursors.has(page.nextCursor)) {
+      throw new Error("The canonical recipe list could not be fully loaded. Refresh setup records and retry.");
+    }
+    seenCursors.add(page.nextCursor);
+    cursor = page.nextCursor;
+  }
+}
+
+async function findBlockedRecipeTemplateReferences(
+  review: SetupCatalogDetail,
+): Promise<RecipeTemplateReference[]> {
+  const recipeRecords = review.records.filter((record) => RECIPE_PRESET_KEYS.has(record.code));
+  if (review.family !== "manager-lists" || recipeRecords.length === 0) return [];
+  const currentRecords = await listAllSetupCatalogRecords("manager-lists");
+  const currentByCode = new Map(currentRecords.map((record) => [record.code, record]));
+  const removedByPreset = recipeRecords.map((record) => {
+    const before = currentByCode.get(record.code);
+    const isRecipeCollection = (value: unknown) => value !== null && typeof value === "object" && !Array.isArray(value);
+    if (!isRecipeCollection(record.data.value) || (before && !isRecipeCollection(before.data.value))) {
+      throw new Error(`The canonical ${record.code} recipe collection could not be compared safely.`);
+    }
+    return { code: record.code, names: removedRecipeNames(before?.data.value, record.data.value) };
+  }).filter((item) => item.names.length > 0);
+  if (removedByPreset.length === 0) return [];
+  const scheduleCatalog = await getScheduleCatalog();
+  return removedByPreset.flatMap((item) =>
+    findRecipeTemplateReferences(item.code, item.names, scheduleCatalog.templates));
+}
+
+function recipeTemplateBlockMessage(references: RecipeTemplateReference[]): string {
+  const exactReferences = references.map(describeRecipeTemplateReference).join("; ");
+  return `Cannot apply this recipe rename while published templates use the old name: ${exactReferences}. Next: add and Apply the replacement recipe first, then edit and Apply each listed template in “Production and shipping guides”; only after that, remove the old recipe. Template changes use their own review, and existing run snapshots remain unchanged.`;
 }
 
 function reviewLabel(status: SetupCatalogHistoryItem["status"]): string {
@@ -298,11 +350,28 @@ export function SetupPage({ session, online, onOpenMixRecipes }: {
     if (action === "undo" && review.status !== "applied") return;
     if (action === "undo" && !window.confirm("Undo this setup import? Later edits or dependent records may block it.")) return;
     const importId = review.id;
+    const checkRecipeLinks = action === "apply" && review.family === "manager-lists"
+      && review.records.some((record) => RECIPE_PRESET_KEYS.has(record.code));
     setBusy(action);
     setError(null);
-    setNotice(action === "apply" ? "Applying the reviewed setup import…" : "Undoing the applied setup import…");
+    setNotice(checkRecipeLinks ? "Checking published template links before applying…" : action === "apply" ? "Applying the reviewed setup import…" : "Undoing the applied setup import…");
     let result: SetupCatalogActionResult;
     try {
+      if (checkRecipeLinks) {
+        let references: RecipeTemplateReference[];
+        try {
+          references = await findBlockedRecipeTemplateReferences(review);
+        } catch (cause) {
+          setNotice(null);
+          setError(`Recipe links could not be verified, so this import was not applied. Refresh setup records and retry. ${message(cause, "The published template catalog could not be checked.")}`);
+          return;
+        }
+        if (references.length > 0) {
+          setNotice(null);
+          setError(recipeTemplateBlockMessage(references));
+          return;
+        }
+      }
       result = await actOnSetupCatalogImport(importId, action);
     } catch (cause) {
       const status = cause instanceof ApiError ? cause.status : 0;
