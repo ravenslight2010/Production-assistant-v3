@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
-import { chromium, webkit, firefox } from "playwright";
+import { chromium, webkit, firefox, expect } from "playwright/test";
 import { applyScheduleCommand, emptySchedule } from "../core/schedule-planning.mjs";
 
 const CSRF_TOKEN = "b".repeat(43);
@@ -391,10 +391,10 @@ test("React schedule confirms commands, exact retry, conflicts, import review, a
   await page.getByRole("button", { name: "Add planned run" }).waitFor();
   assert.equal(await page.getByRole("button", { name: "Add planned run" }).isDisabled(), true);
   assert.equal(await page.getByRole("button", { name: "Review workbook" }).isDisabled(), true);
-  assert.equal(await page.getByRole("article", { name: "Planned run 1", exact: true }).getByLabel(/^Notes for /).inputValue(), "");
+  await expect(page.getByRole("article", { name: "Planned run 1", exact: true }).getByLabel(/^Notes for /)).toHaveValue("");
   await context.setOffline(false);
   await page.getByText(/Server schedule loaded · America\/Chicago/).waitFor();
-  assert.equal(await page.getByRole("article", { name: "Planned run 1", exact: true }).getByLabel(/^Notes for /).inputValue(), "Synthetic note");
+  await expect(page.getByRole("article", { name: "Planned run 1", exact: true }).getByLabel(/^Notes for /)).toHaveValue("Synthetic note");
 
   await page.screenshot({ path: "/tmp/v3-schedule-desktop.png", fullPage: true });
   await page.setViewportSize({ width: 375, height: 812 });
