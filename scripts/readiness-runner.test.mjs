@@ -65,6 +65,13 @@ test("security checks inspect the exact SARIF upload and block a high finding", 
     return [];
   } });
   assert.equal((await inspectHostedSecurity(contract, context, { env, fetchImpl })).status, "FAIL");
+  const missingRulesFetch = async (url, options) => ({ ok: true, json: async () => {
+    if (url.includes("/sarifs/")) return { processing_status: "complete", analyses_url: `https://api.github.com/repos/${contract.repository}/code-scanning/analyses?sarif_id=upload-opaque` };
+    if (url.includes("/analyses?")) return [{ id: 1, commit_sha: context.commit, category: ".github/workflows/codeql.yml:analyze", tool: { name: "CodeQL" }, results_count: 1 }];
+    if (options.headers.Accept === "application/sarif+json") return { runs: [{ tool: { driver: { name: "CodeQL" } }, results: [{ ruleId: "password-hash" }] }] };
+    return [];
+  } });
+  assert.equal((await inspectHostedSecurity(contract, context, { env, fetchImpl: missingRulesFetch })).status, "BLOCKED");
   assert.equal((await inspectHostedSecurity(contract, context, { env: { ...env, READINESS_SARIF_ID: "" }, fetchImpl })).status, "BLOCKED");
   assert.equal((await inspectHostedSecurity(contract, context, { env, fetchImpl: async () => ({ ok: false }) })).status, "BLOCKED");
 });
@@ -94,11 +101,20 @@ test("security accepts the established category only for the exact candidate upl
       if (options.headers.Accept === "application/sarif+json") {
         exports++;
         assert.ok(request.pathname.endsWith("/analyses/1"));
-        return { runs: [{ tool: { driver: { rules: [] } }, results: [] }] };
+        // GitHub omits rules when the assessed analysis has no findings.
+        return { runs: [{ tool: { driver: { name: "CodeQL" } }, results: [] }] };
       }
       return [];
     } });
     assert.equal((await inspectHostedSecurity(contract, context, { env, fetchImpl })).status, expected);
     assert.equal(exports, expectedExports);
   }
+
+  const missingDriverFetch = async (url, options) => ({ ok: true, json: async () => {
+    if (url.includes("/sarifs/")) return { processing_status: "complete", analyses_url: `https://api.github.com/repos/${contract.repository}/code-scanning/analyses?sarif_id=upload-opaque` };
+    if (url.includes("/analyses?")) return [{ id: 1, commit_sha: context.commit, category: ".github/workflows/codeql.yml:analyze", tool: { name: "CodeQL" }, results_count: 0 }];
+    if (options.headers.Accept === "application/sarif+json") return { runs: [{ tool: {}, results: [] }] };
+    return [];
+  } });
+  assert.equal((await inspectHostedSecurity(contract, context, { env, fetchImpl: missingDriverFetch })).status, "BLOCKED");
 });

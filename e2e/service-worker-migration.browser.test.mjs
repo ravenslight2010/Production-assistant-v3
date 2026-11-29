@@ -14,8 +14,9 @@ const PUBLIC_FILES = new Map([
   ["/favicon.ico", ["logo.svg", "image/svg+xml"]],
 ]);
 
-test("V3 React shell installs for offline reading without clearing unrelated browser data", { timeout: 60_000 }, async (t) => {
+test("V3 React shell updates an old worker and preserves offline reads and unrelated browser data", { timeout: 60_000 }, async (t) => {
   const requests = [];
+  let shellVersion = "old";
   const server = createServer(async (request, response) => {
     const pathname = new URL(request.url, "http://127.0.0.1").pathname;
     requests.push({ method: request.method, pathname });
@@ -38,7 +39,12 @@ test("V3 React shell installs for offline reading without clearing unrelated bro
       return;
     }
     try {
-      const contents = await readFile(new URL(asset[0], DIST));
+      let contents = await readFile(new URL(asset[0], DIST));
+      if (pathname === "/sw.js" && shellVersion === "old") {
+        contents = Buffer.from(contents.toString().replace("${CACHE_PREFIX}v1", "${CACHE_PREFIX}v0"));
+      } else if (["/", "/index.html"].includes(pathname)) {
+        contents = Buffer.from(contents.toString().replace("<head>", `<head><meta name="v3-test-shell" content="${shellVersion}">`));
+      }
       response.writeHead(200, {
         "Cache-Control": pathname.startsWith("/assets/") ? "public, max-age=31536000, immutable" : "no-cache",
         "Content-Length": contents.byteLength,
@@ -67,11 +73,31 @@ test("V3 React shell installs for offline reading without clearing unrelated bro
   await page.goto(baseUrl);
   await page.getByRole("heading", { name: "Staff sign in" }).waitFor();
   await page.waitForFunction(() => Boolean(navigator.serviceWorker.controller));
+  assert.equal(await page.locator('meta[name="v3-test-shell"]').getAttribute("content"), "old");
+  assert.match(await page.evaluate(async () => (
+    await (await caches.open("production-assistant-v3-shell-v0")).match("/")
+  )?.text() ?? ""), /content="old"/u);
   await page.evaluate(async () => {
     localStorage.setItem("v3-cache-test", "preserve");
     const cache = await caches.open("unrelated-app-shell");
     await cache.put("/unrelated", new Response("preserve"));
   });
+
+  shellVersion = "current";
+  await page.evaluate(async () => {
+    const registration = await navigator.serviceWorker.getRegistration();
+    await registration.update();
+  });
+  await page.waitForFunction(async () => {
+    const registration = await navigator.serviceWorker.getRegistration();
+    const keys = await caches.keys();
+    return registration?.active?.state === "activated"
+      && keys.includes("production-assistant-v3-shell-v1")
+      && !keys.includes("production-assistant-v3-shell-v0");
+  });
+  // Activation claims the existing page without reloading or destroying its DOM.
+  await page.getByRole("heading", { name: "Staff sign in" }).waitFor();
+  assert.equal(await page.locator('meta[name="v3-test-shell"]').getAttribute("content"), "old");
 
   const cached = await page.evaluate(async () => {
     const cache = await caches.open("production-assistant-v3-shell-v1");
@@ -87,10 +113,12 @@ test("V3 React shell installs for offline reading without clearing unrelated bro
 
   await page.reload();
   await page.getByRole("heading", { name: "Staff sign in" }).waitFor();
+  assert.equal(await page.locator('meta[name="v3-test-shell"]').getAttribute("content"), "current");
   await context.setOffline(true);
   await page.reload();
   await page.getByRole("heading", { name: "Production Assistant", exact: true }).waitFor();
   await page.getByText("The server could not be reached. Check the connection and retry.").waitFor();
+  assert.equal(await page.locator('meta[name="v3-test-shell"]').getAttribute("content"), "current");
 
   const preserved = await page.evaluate(async () => ({
     localStorage: localStorage.getItem("v3-cache-test"),

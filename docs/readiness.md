@@ -13,9 +13,9 @@ full workflow can also be dispatched against an exact candidate commit;
 private qualification separately requires independent approval of that SHA.
 
 The implementation deliberately starts with private qualification disabled and
-explicit PWA/upgrade coverage gaps. It must not go green until the documented
-requirements have actual evidence. Review open static-security findings rather
-than treating successful scanner execution as clean analysis.
+explicit administrator review/isolation gaps. It must not go green until the
+documented requirements have actual evidence. Review open static-security
+findings rather than treating successful scanner execution as clean analysis.
 
 The coverage/evidence self-check lane uses Node built-ins only, so it can run
 when application dependency installation is blocked. Its success never
@@ -42,9 +42,17 @@ retain their separate independent-review requirements.
 - Hosted WebKit mobile viewports are not physical iOS. Chromium phone layouts
   are not physical Android. Hosted Windows reports its actual host version;
   neither legacy workflow establishes real Windows 10/11 qualification.
-- Existing offline-shell checks do not establish every old-client update and
-  reconnect invariant. Required gaps remain in the contract until closed with
-  reviewed assertions and real evidence.
+- The service-worker browser suite installs an older shell, updates to the
+  current worker, verifies activation and handoff to the existing page, then
+  checks current-shell offline reads and preservation of unrelated browser data.
+  The schedule suite drops a committed response, disconnects and reconnects,
+  then proves the identical retry does not advance the schedule revision twice.
+  These are emulated-browser boundaries; command idempotency also has actual
+  PostgreSQL evidence. Neither establishes physical-device qualification.
+- The supported-upgrade rehearsal defines schema 0032 as the previous boundary,
+  inserts synthetic schedule/receipt state, applies 0033 twice, and verifies
+  state preservation plus an exact replay through the restricted API role.
+  Advance that boundary when later migrations become the supported upgrade.
 
 ## Local checks
 
@@ -172,9 +180,10 @@ browser diagnostics fourteen days, subject to repository retention limits.
 Private raw diagnostics never enter those artifacts.
 
 Static analysis consumes the SARIF upload ID from the exact CodeQL invocation,
-then verifies its candidate commit before reading results. It does not select
-the latest green workflow or scan for a newer main revision. API permission
-denials or unavailable analyses remain BLOCKED.
+then verifies its candidate commit before reading results. Valid zero-result
+SARIF may omit rule metadata; nonempty results still require resolvable rules.
+The evaluator does not select the latest green workflow or scan for a newer main
+revision. API permission denials or unavailable analyses remain BLOCKED.
 
 For a private-data incident: stop private qualification at the controller,
 revoke its execution authorization, restrict access to affected stores, notify

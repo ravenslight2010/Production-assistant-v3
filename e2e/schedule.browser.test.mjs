@@ -292,10 +292,19 @@ test("React schedule confirms commands, exact retry, conflicts, import review, a
   await firstRun.getByRole("button", { name: "Save run 1" }).click();
   await page.getByText(/Retry the same request; its request ID prevents duplicate changes/).waitFor();
   const updateRequest = api.commands.at(-1);
+  const committedRevision = api.getSchedule(DATE).revision;
+  await context.setOffline(true);
+  await page.getByText("Read-only offline", { exact: true }).first().waitFor();
+  assert.equal(await page.getByRole("button", { name: "Retry the same save" }).isDisabled(), true);
+  assert.equal(api.commands.length, 2);
+  await context.setOffline(false);
+  await page.getByText("Connected", { exact: true }).first().waitFor();
   await page.getByRole("button", { name: "Retry the same save" }).click();
   await page.getByRole("status").filter({ hasText: "The previous save was confirmed. The current server plan has been reloaded." }).waitFor();
   await firstRun.getByText("Setup review recommended", { exact: true }).waitFor();
-  assert.equal(api.commands.at(-1).requestId, updateRequest.requestId);
+  assert.deepEqual(api.commands.at(-1), updateRequest);
+  assert.equal(api.commands.length, 3);
+  assert.equal(api.getSchedule(DATE).revision, committedRevision);
   assert.equal(api.getSchedule(DATE).runs.length, 1);
   assert.equal(api.getSchedule(DATE).runs[0].targetCases, 25);
 
