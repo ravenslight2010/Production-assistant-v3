@@ -25,13 +25,14 @@ readiness policy or its execution lanes.
    the declaration to the changed source; changing source again requires a new
    digest. The draft is not an approved expectation or a substitute for tests.
 6. If existing coverage is sufficient, use `existing-coverage` and name the
-   exact assertions. Ordinary PRs use the owner's approved automated-only
+   exact assertions. Ordinary PRs and public main runs use the owner's approved automated-only
    policy: validate references/digests and explanations, not another person's
    approval. `existing-reviewed` remains a compatible legacy name.
-7. Main/trusted full runs retain independent exact-head review for
-   review-dependent and policy/workflow/skip/security/baseline changes.
-   Protected private execution always requires independent approval. A green
-   public PR or local flag never grants it. Do not auto-regenerate baselines or
+7. Public main automation is limited to pushes/manual runs from main; unknown
+   events or refs and absent policy retain the review default. Protected private
+   execution always requires independent exact-revision approval, including its
+   trusted workflow/policy and expectations. A green public check or local flag
+   never grants it. Do not auto-regenerate baselines or
    private expectations to hide failures.
 
 ## Verify and report

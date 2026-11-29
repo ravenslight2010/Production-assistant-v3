@@ -21,10 +21,11 @@ The coverage/evidence self-check lane uses Node built-ins only, so it can run
 when application dependency installation is blocked. Its success never
 substitutes for the separate locked-install, application or security gates.
 
-The owner approved automated-only ordinary PR checks on 2026-11-29.
-No second maintainer is required to make those checks green. This is not an
-independent approval: main/trusted full runs and protected workbook execution
-retain their separate independent-review requirements.
+The owner approved automated-only public checks for ordinary PRs and main on
+2026-11-29. No second maintainer is required for public coverage validation on
+PRs, main pushes or manual runs from main. Unknown events, non-main manual runs
+and missing policy still default to review. This does not grant independent
+approval: protected workbook execution retains its separate approval requirement.
 
 ## Existing evidence and its limits
 
@@ -84,19 +85,20 @@ Complete the public impact declaration with invariant IDs and exact tests.
 `existing-coverage` names the exact assertions when existing tests suffice
 (`existing-reviewed` remains a compatible legacy name). Ordinary PRs validate
 these explanations, invariant/test references and source digests automatically;
-they do not assert another person's approval. Main/trusted full runs still
-require independent current-head approval for review-dependent changes.
+they do not assert another person's approval. Public main runs use the same
+automated validation, not a second-maintainer approval gate.
 Agents follow [the maintenance skill](../agents/skills/readiness-maintenance.md).
 Removed tests/capabilities always need a substantive retirement record;
-main/trusted full runs also require independent review. Deleting an entry alone
-is not enough. Never regenerate baselines or private expectations to hide failures.
+deleting an entry alone is not enough. Protected private qualification still
+requires independent approval. Never regenerate baselines or private expectations
+to hide failures.
 
 ## Administrator setup checklist
 
 No infrastructure, repository settings, credentials or private data are
 provisioned automatically.
 
-1. Configure required PR statuses. Ordinary PRs use automated checks and the
+1. Configure required public statuses. Ordinary PRs and public main runs use automated checks and the
    owner's merge decision, without a second-reviewer requirement. Independently
    authorize protected qualification and its workflow/expectations/baselines.
    The audited main ruleset requires PRs but not green checks or approvals.

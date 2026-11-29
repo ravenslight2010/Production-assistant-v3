@@ -127,9 +127,9 @@ test, workflow, permission, import or migration changes. Full main readiness
 uses commit-bound lane evidence and required protected workbook qualification;
 see [the operator guide](../docs/readiness.md). Missing private infrastructure
 blocks qualification rather than becoming a synthetic-data pass.
-Ordinary PRs use automated coverage checks without a second maintainer's
-approval, as approved by the owner. Main/trusted qualification and protected
-private execution retain independent approval; a green PR is not full readiness.
+Ordinary PRs and public main runs use automated coverage checks without a second
+maintainer's approval, as approved by the owner. Protected private execution
+retains independent approval; green public checks are not full readiness.
 
 `Test` preserves the stable public check through reusable readiness lanes.
 Full main readiness adds exact-analysis security findings and protected private
