@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createAccountService } from "./account-service.mjs";
-import { hashHex, hashPassword, V3AuthError } from "./auth-crypto.mjs";
+import { hashAccountCommand, hashHex, hashPassword, V3AuthError } from "./auth-crypto.mjs";
 
 const ACTOR_ID = "10000000-0000-4000-8000-000000000001";
 const STAFF_ID = "10000000-0000-4000-8000-000000000002";
@@ -112,6 +112,21 @@ test("staff creation replays exactly, rejects changed request reuse, and never s
   assert.notEqual(calls[0].params[5], calls[2].params[5]);
   assert.equal(JSON.stringify(calls).includes(input.password), false);
   assert.equal(JSON.stringify(logs).includes(input.password), false);
+});
+
+test("password receipt fingerprints are memory-hard, deterministic and operation-bound", async () => {
+  const password = "synthetic-receipt-test-password";
+  const command = { action: "staff.create", username: "synthetic-user", password };
+  const first = await hashAccountCommand(command, "request-one");
+  assert.match(first, /^[a-f0-9]{64}$/u);
+  // Fixed Argon2id vector: m=19456,t=2,p=1, 32-byte tag and request-derived salt.
+  assert.equal(first, "fed52f7a876961b0789ea70632602f759190a5cdc66ad03cd46dfe85725da39b");
+  assert.equal(first, await hashAccountCommand(command, "request-one"));
+  assert.notEqual(first, await hashAccountCommand(command, "request-two"));
+  assert.notEqual(first, await hashAccountCommand({ ...command, password: `${password}-changed` }, "request-one"));
+  assert.notEqual(first, hashHex(JSON.stringify(command)));
+  assert.ok(!first.includes(password));
+  await assert.rejects(hashAccountCommand(command, ""), TypeError);
 });
 
 test("stale staff updates return canonical current state without adopting it as a success", async () => {

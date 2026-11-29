@@ -11,8 +11,10 @@ test("TAP count extraction retains skip identities and multiple suite totals", (
     { passed: 12, failed: 1, skipped: ["allowed"] });
 });
 test("public discovery includes script tests previously omitted from package test", () => {
-  const c = commandsFor("public", ["scripts/readiness-runner.test.mjs", "scripts/browser-failure-evidence.test.mjs", "e2e/test.browser.test.mjs"]);
+  const mergedSuites = ["agents/scripts/staging-smoke.test.mjs", "core/public-source-corpus.test.mjs", "scripts/run-browser-stability.test.mjs"];
+  const c = commandsFor("public", ["scripts/readiness-runner.test.mjs", "scripts/browser-failure-evidence.test.mjs", "e2e/test.browser.test.mjs", ...mergedSuites]);
   assert.ok(c[0].args.includes("scripts/browser-failure-evidence.test.mjs"));
+  for (const suite of mergedSuites) assert.ok(c[0].args.includes(suite));
   assert.ok(!c[0].args.includes("e2e/test.browser.test.mjs"));
 });
 test("command errors and timeout retain explicit infrastructure failures", async () => {

@@ -137,6 +137,21 @@ codes without exposing response bodies or private error messages.
 
 ## Failure handling and retention
 
+### Account-receipt hashing upgrade
+
+Account command receipts now use bounded Argon2id derivation of the complete
+command with a deterministic, domain-separated request salt. This removes the
+fast password-derived digest previously persisted alongside the login hash.
+Exact new-format retries still produce the same 64-hex receipt fingerprint
+across server processes; changed inputs or request identities do not.
+Login hashes, sessions and database schemas are unchanged.
+
+Pre-upgrade account command receipts have a different fingerprint. Retrying
+one returns the existing request-mismatch conflict without repeating the
+mutation; requery canonical state before starting a new command. Do not add a
+fast-hash compatibility fallback. Existing receipt retention/purge policy
+still applies; this change does not delete or rewrite stored receipts.
+
 Read the commit/run-specific report before retrying. Identify code failures
 separately from unavailable infrastructure. No automatic retries or baseline
 updates are currently performed; retain the first failure and authorize a new

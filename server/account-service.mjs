@@ -1,6 +1,7 @@
 import { randomInt } from "node:crypto";
 import {
   createRateLimiter,
+  hashAccountCommand as commandHash,
   hashHex,
   hashPassword,
   randomToken,
@@ -30,10 +31,6 @@ const COMPLETE_RESET_SQL = "SELECT v3.complete_password_reset($1::text, $2::text
 const FIND_STAFF_SQL = "SELECT * FROM v3.find_staff_for_sign_in($1::text)";
 const CHANGE_PASSWORD_SQL = "SELECT v3.change_own_password($1::uuid, $2::text, $3::text, $4::text, $5::text) AS outcome";
 const REVOKE_SESSIONS_SQL = "SELECT v3.revoke_staff_sessions($1::uuid, $2::uuid, $3::bigint, $4::text, $5::text) AS outcome";
-
-function commandHash(command) {
-  return hashHex(JSON.stringify(command));
-}
 
 function iso(value) {
   return value === null || value === undefined ? null : new Date(value).toISOString();
@@ -244,10 +241,10 @@ export function createAccountService({
     assertPassword(password);
     assertRoleName(roleName);
     assertRequestId(requestId);
-    const requestHash = commandHash({
+    const requestHash = await commandHash({
       action: "staff.create", username: normalizedUsername,
-      password: hashHex(password), roleName,
-    });
+      password, roleName,
+    }, requestId);
     const passwordHash = await hashPassword(password);
     const result = outcomeOf(await execute(CREATE_STAFF_SQL, [
       actorId, normalizedUsername, passwordHash, roleName, requestId, requestHash,
@@ -277,10 +274,10 @@ export function createAccountService({
     }
     assertRevision(expectedRevision);
     assertRequestId(requestId);
-    const requestHash = commandHash({
+    const requestHash = await commandHash({
       action: "staff.update", staffId, disabled: disabled ?? null,
       roleName: roleName ?? null, expectedRevision,
-    });
+    }, requestId);
     const result = outcomeOf(await execute(UPDATE_STAFF_SQL, [
       actorId, staffId, disabled ?? null, roleName ?? null,
       expectedRevision, requestId, requestHash,
@@ -320,7 +317,7 @@ export function createAccountService({
     assertRoleName(roleName);
     assertRequestId(requestId);
     const secret = randomToken();
-    const requestHash = commandHash({ action: "invitation.create", roleName });
+    const requestHash = await commandHash({ action: "invitation.create", roleName }, requestId);
     const result = outcomeOf(await execute(CREATE_INVITATION_SQL, [
       actorId, roleName, hashHex(secret), requestId, requestHash,
     ]));
@@ -339,9 +336,9 @@ export function createAccountService({
     consumeActor(actorId);
     assertRevision(expectedRevision);
     assertRequestId(requestId);
-    const requestHash = commandHash({
+    const requestHash = await commandHash({
       action: "invitation.revoke", invitationId, expectedRevision,
-    });
+    }, requestId);
     const result = outcomeOf(await execute(REVOKE_INVITATION_SQL, [
       actorId, invitationId, expectedRevision, requestId, requestHash,
     ]));
@@ -361,10 +358,10 @@ export function createAccountService({
     assertPassword(password);
     assertRequestId(requestId);
     const tokenHash = hashHex(secret);
-    const requestHash = commandHash({
+    const requestHash = await commandHash({
       action: "invitation.accept", tokenHash, username: normalizedUsername,
-      password: hashHex(password),
-    });
+      password,
+    }, requestId);
     const passwordHash = await hashPassword(password);
     const result = outcomeOf(await execute(ACCEPT_INVITATION_SQL, [
       tokenHash, normalizedUsername, passwordHash, requestId, requestHash,
@@ -387,7 +384,7 @@ export function createAccountService({
     const accountKey = hashHex(normalizedUsername);
     consume(forgotClientLimiter, [`client:${clientHash}`], "Too many recovery requests. Wait and try again.");
     consume(forgotAccountLimiter, [`client:${clientHash}:account:${accountKey}`], "Too many recovery requests for this username. Wait and try again.");
-    const requestHash = commandHash({ action: "password-reset.request", username: normalizedUsername });
+    const requestHash = await commandHash({ action: "password-reset.request", username: normalizedUsername }, requestId);
     const result = outcomeOf(await execute(REQUEST_RESET_SQL, [normalizedUsername, requestId, requestHash]));
     handleCommonOutcome(result);
     if (result.outcome !== "accepted") {
@@ -428,9 +425,9 @@ export function createAccountService({
     assertRequestId(requestId);
     const code = makeResetCode();
     const codeHash = hashHex(code.replace("-", ""));
-    const requestHash = commandHash({
+    const requestHash = await commandHash({
       action: "password-reset.approve", passwordResetId, expectedRevision,
-    });
+    }, requestId);
     const result = outcomeOf(await execute(APPROVE_RESET_SQL, [
       actorId, passwordResetId, expectedRevision, codeHash, requestId, requestHash,
     ]));
@@ -449,9 +446,9 @@ export function createAccountService({
     consumeActor(actorId);
     assertRevision(expectedRevision);
     assertRequestId(requestId);
-    const requestHash = commandHash({
+    const requestHash = await commandHash({
       action: "password-reset.decline", passwordResetId, expectedRevision,
-    });
+    }, requestId);
     const result = outcomeOf(await execute(DECLINE_RESET_SQL, [
       actorId, passwordResetId, expectedRevision, requestId, requestHash,
     ]));
@@ -472,9 +469,9 @@ export function createAccountService({
     assertRequestId(requestId);
     const code = makeResetCode();
     const codeHash = hashHex(code.replace("-", ""));
-    const requestHash = commandHash({
+    const requestHash = await commandHash({
       action: "password-reset.reissue", passwordResetId, expectedRevision,
-    });
+    }, requestId);
     const result = outcomeOf(await execute(REISSUE_RESET_SQL, [
       actorId, passwordResetId, expectedRevision, codeHash, requestId, requestHash,
     ]));
@@ -496,10 +493,10 @@ export function createAccountService({
     consume(resetClientLimiter, [`client:${clientHash}`], "Too many recovery attempts. Wait and try again.");
     consume(resetAccountLimiter, [`client:${clientHash}:account:${accountKey}`], "Too many recovery attempts for this username. Wait and try again.");
     const codeHash = hashHex(normalizedCode);
-    const requestHash = commandHash({
+    const requestHash = await commandHash({
       action: "password-reset.complete", username: normalizedUsername,
-      codeHash, password: hashHex(password),
-    });
+      codeHash, password,
+    }, requestId);
     const passwordHash = await hashPassword(password);
     const result = outcomeOf(await execute(COMPLETE_RESET_SQL, [
       normalizedUsername, codeHash, passwordHash, requestId, requestHash,
@@ -536,13 +533,13 @@ export function createAccountService({
     }
     const currentPasswordMatches = await verifyPassword(currentPassword, account.password_hash);
     const newPasswordHash = await hashPassword(newPassword);
-    const requestHash = commandHash({
+    const requestHash = await commandHash({
       action: "password.change", actorId,
-      currentPassword: hashHex(currentPassword), newPassword: hashHex(newPassword),
-    });
+      currentPassword, newPassword,
+    }, requestId);
     const result = outcomeOf(await execute(CHANGE_PASSWORD_SQL, [
       actorId,
-      currentPasswordMatches ? account.password_hash : hashHex(currentPassword),
+      currentPasswordMatches ? account.password_hash : "invalid-current-password-proof",
       newPasswordHash,
       requestId,
       requestHash,
@@ -565,9 +562,9 @@ export function createAccountService({
     consumeActor(actorId);
     assertRevision(expectedRevision);
     assertRequestId(requestId);
-    const requestHash = commandHash({
+    const requestHash = await commandHash({
       action: "staff.revoke-sessions", staffId, expectedRevision,
-    });
+    }, requestId);
     const result = outcomeOf(await execute(REVOKE_SESSIONS_SQL, [
       actorId, staffId, expectedRevision, requestId, requestHash,
     ]));
