@@ -4,7 +4,7 @@
   "entries": [
     {
       "capability": "readiness",
-      "sourceDigest": "4668738ac8dcba2a99268bcfb5e2a7b0ec59d5cd4e6aad2b9f800e93744c03fa",
+      "sourceDigest": "bc5ef98295a2bddc62b7ee9d059176d3853b69e30c1d3cdcc66c5413a2add89d",
       "invariants": ["exact-revision", "fail-closed", "no-private-leak", "coverage-traceability"],
       "tests": [
         "scripts/readiness-evidence.test.mjs",
@@ -14,7 +14,7 @@
         "scripts/readiness-workflows.test.mjs"
       ],
       "mode": "extended",
-      "explanation": "Added negative evidence and matrix identity checks, independent review and retirement assertions, signed private-receipt leak canaries, command timeout/security tests, and automatic-main workflow contract assertions. Infrastructure and incomplete coverage remain explicit blockers rather than passing evidence."
+      "explanation": "Added negative evidence and matrix identity checks, signed private-receipt leak canaries, timeout/security tests and full-main workflow assertions. The owner-approved automated ordinary-PR policy still validates coverage and retirement records; fixtures prove main/trusted and protected approval requirements are not waived. Infrastructure and incomplete qualification remain explicit blockers."
     },
     {
       "capability": "api-auth",
