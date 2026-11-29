@@ -25,6 +25,8 @@ Roles: manager (staff/inventory/factory settings, run create/read), operator
 3. Keep the change minimal and preserve its tests. No force-push to `main`, no
    bypassed checks, and no production deployment or database operation without
    separate explicit authorization.
+4. **Do not push directly to `main`.** Branch protection requires a pull request.
+   Open a PR, wait for checks, and merge (or let auto-merge handle a green PR).
 4. Record only verified outcomes. Emulation, local tests, and CI are not
    physical-device or production qualification.
 
