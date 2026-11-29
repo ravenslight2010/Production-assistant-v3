@@ -3,6 +3,7 @@ import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { chromium, expect, firefox, webkit } from "playwright/test";
+import { expectKeyboardReachable, expectNoSeriousAccessibilityViolations } from "./accessibility-support.mjs";
 
 const CSRF_TOKEN = "a".repeat(43);
 const MANAGER_ID = "72000000-0000-4000-8000-000000000001";
@@ -267,6 +268,14 @@ test("public account recovery preserves exact retries and keeps invitation secre
   page.on("pageerror", (error) => errors.push(error.message));
   await page.goto(baseUrl);
   await page.getByRole("heading", { name: "Staff sign in" }).waitFor();
+  const username = page.getByLabel("Username", { exact: true });
+  await expect(username).toBeVisible();
+  await expectKeyboardReachable(page, username, "staff sign-in username");
+  await expectNoSeriousAccessibilityViolations(page, "staff sign-in desktop");
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expectKeyboardReachable(page, username, "staff sign-in phone username");
+  await expectNoSeriousAccessibilityViolations(page, "staff sign-in phone");
+  await page.setViewportSize({ width: 1440, height: 1000 });
 
   const invitationSecret = "i".repeat(43);
   await page.getByRole("button", { name: "Accept an invitation" }).click();
@@ -274,7 +283,7 @@ test("public account recovery preserves exact retries and keeps invitation secre
   await page.getByLabel("Username", { exact: true }).fill("invited.operator");
   await page.getByLabel("Create password").fill("new-password");
   await page.getByRole("button", { name: "Accept invitation", exact: true }).click();
-  await page.getByText("Invitation accepted. Sign in with your new account.").waitFor();
+  await expect(page.getByRole("status").filter({ hasText: "Invitation accepted. Sign in with your new account." })).toBeVisible();
   assert.equal(page.url().includes(invitationSecret), false);
   assert.equal(await page.evaluate((secret) => Object.values(localStorage).some((value) => value.includes(secret)), invitationSecret), false);
   assert.equal(api.invitationRequests.length, 1);
@@ -283,7 +292,7 @@ test("public account recovery preserves exact retries and keeps invitation secre
   await page.getByRole("button", { name: "Forgot password?" }).click();
   await page.getByLabel("Username", { exact: true }).fill("operator");
   await page.getByRole("button", { name: "Request reset", exact: true }).click();
-  await page.getByText("Synthetic response loss after commit.").waitFor();
+  await expect(page.getByRole("alert").filter({ hasText: "Synthetic response loss after commit." })).toBeVisible();
   await page.getByRole("button", { name: "Request reset", exact: true }).click();
   await page.getByText("If the account is eligible, a reset request is now waiting for manager approval. No account details were confirmed.").waitFor();
   assert.equal(api.forgotRequests.length, 2);

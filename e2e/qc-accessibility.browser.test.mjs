@@ -3,7 +3,7 @@ import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
 import test, { after, before } from "node:test";
 import { chromium, webkit, firefox } from "playwright";
-import AxeBuilder from "@axe-core/playwright";
+import { expectNoSeriousAccessibilityViolations } from "./accessibility-support.mjs";
 
 const STAFF_ID = "77000000-0000-4000-8000-000000000001";
 const RUN_ID = "77000000-0000-4000-8000-000000000002";
@@ -217,57 +217,6 @@ async function populateEvidence(page) {
   await page.getByRole("button", { name: "Record Brix check", exact: true }).click();
   await page.getByRole("status").filter({ hasText: "No reviewed target selected" }).waitFor();
   await page.getByText("Not evaluated", { exact: true }).waitFor();
-}
-
-// Automated axe coverage supplements, but does not replace, manual screen-reader
-// and visual contrast review. Scans use static copies of the rendered synthetic DOM.
-async function scanSnapshot(page, configure) {
-  const html = await page.evaluate(() => {
-    const root = document.documentElement.cloneNode(true);
-    root.querySelectorAll("script").forEach((script) => script.remove());
-    return `<!doctype html>${root.outerHTML}`;
-  });
-  const snapshot = await page.context().newPage();
-  try {
-    await snapshot.route("**/__qc_accessibility__", (route) => route.fulfill({ contentType: "text/html", body: html }));
-    await snapshot.goto(`${new URL(page.url()).origin}/__qc_accessibility__`, { waitUntil: "domcontentloaded" });
-    await snapshot.evaluate(() => document.fonts.ready.then(() => undefined));
-    const builder = new AxeBuilder({ page: snapshot });
-    await configure(snapshot, builder);
-    return (await builder.analyze()).violations;
-  } finally {
-    await snapshot.close();
-  }
-}
-
-async function expectNoSeriousAccessibilityViolations(page, state) {
-  // Firefox 1572 crashes during subsequent evaluation after these five rules
-  // inspect the complete recording pages. Each partition gets a fresh static
-  // snapshot; all other rules retain the full page, including cross-region IDs.
-  const regionalRules = ["aria-allowed-attr", "aria-conditional-attr", "aria-prohibited-attr", "label-content-name-mismatch", "nested-interactive"];
-  const violations = [];
-  violations.push(...await scanSnapshot(page, (_snapshot, builder) => {
-    builder.withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]).disableRules(regionalRules);
-  }));
-  const formLabels = await page.locator("form[aria-label]:visible").evaluateAll((forms) => forms.map((form) => form.getAttribute("aria-label")));
-  for (const label of formLabels) {
-    violations.push(...await scanSnapshot(page, (_snapshot, builder) => {
-      builder.withRules(regionalRules).include(`form[aria-label=${JSON.stringify(label)}]`);
-    }));
-  }
-  violations.push(...await scanSnapshot(page, async (snapshot, builder) => {
-    await snapshot.addStyleTag({ content: "form { display: none !important; }" });
-    builder.withRules(regionalRules);
-  }));
-  const blocking = violations
-    .filter((violation) => ["serious", "critical"].includes(violation.impact))
-    .map((violation) => ({
-      id: violation.id,
-      impact: violation.impact,
-      help: violation.help,
-      nodes: violation.nodes.map((node) => ({ target: node.target, failureSummary: node.failureSummary })),
-    }));
-  assert.deepEqual(blocking, [], `${state} must have no serious or critical accessibility violations`);
 }
 
 test("QC manager desktop empty evidence and lot form have no serious accessibility violations", { timeout: 60_000 }, async (t) => {

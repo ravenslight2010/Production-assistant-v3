@@ -101,6 +101,15 @@ jobs:
           if-no-files-found: ignore
           retention-days: 1
 
+      - name: Upload accessibility failure artifacts
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: accessibility-failure-${{ matrix.browser }}-${{ github.sha }}
+          path: test-results/accessibility/
+          if-no-files-found: ignore
+          retention-days: 7
+
   security-audit:
     name: Production dependency audit
     runs-on: ubuntu-latest

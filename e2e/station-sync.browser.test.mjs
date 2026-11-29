@@ -3,6 +3,7 @@ import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { chromium, expect, firefox, webkit } from "playwright/test";
+import { expectKeyboardReachable, expectNoSeriousAccessibilityViolations } from "./accessibility-support.mjs";
 
 const CSRF_TOKEN = "a".repeat(43);
 const STAFF_ID = "72000000-0000-4000-8000-000000000001";
@@ -321,7 +322,7 @@ async function installManagerApi(context, baseUrl, initialRun = null) {
   };
 }
 
-test("React run cockpit confirms creation, lifecycle, manual edits, and stale conflicts", { timeout: 60_000 }, async (t) => {
+test("React run cockpit confirms creation, lifecycle, manual edits, and stale conflicts", { timeout: 120_000 }, async (t) => {
   const baseUrl = await serveDist(t);
   const { context } = await openBrowser(t);
   const api = await installManagerApi(context, baseUrl);
@@ -336,8 +337,15 @@ test("React run cockpit confirms creation, lifecycle, manual edits, and stale co
   await page.getByRole("button", { name: "Prepare run" }).click();
   await page.getByRole("heading", { name: "Browser qualification run" }).waitFor();
   await page.getByRole("button", { name: "start", exact: true }).click();
-  await page.getByText("start confirmed by the server.").waitFor();
-  await expect(page.getByLabel("Target line speed")).toBeVisible();
+  await expect(page.getByRole("status").filter({ hasText: "start confirmed by the server." })).toBeVisible();
+  const targetSpeed = page.getByLabel("Target line speed");
+  await expect(targetSpeed).toBeVisible();
+  await expectKeyboardReachable(page, targetSpeed, "active run target speed");
+  await expectNoSeriousAccessibilityViolations(page, "active run desktop");
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expectKeyboardReachable(page, targetSpeed, "active run phone target speed");
+  await expectNoSeriousAccessibilityViolations(page, "active run phone");
+  await page.setViewportSize({ width: 1440, height: 900 });
   assert.ok(api.operationalReads.length > 0, "the run tab should render from the server-owned operational read");
 
   await page.getByLabel("Target line speed").fill("4");

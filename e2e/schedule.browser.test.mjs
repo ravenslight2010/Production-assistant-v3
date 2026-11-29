@@ -4,6 +4,7 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { chromium, webkit, firefox, expect } from "playwright/test";
 import { applyScheduleCommand, emptySchedule } from "../core/schedule-planning.mjs";
+import { expectKeyboardReachable, expectNoSeriousAccessibilityViolations } from "./accessibility-support.mjs";
 
 const CSRF_TOKEN = "b".repeat(43);
 const STAFF_ID = "74000000-0000-4000-8000-000000000001";
@@ -341,13 +342,21 @@ test("React schedule confirms commands, exact retry, conflicts, import review, a
     buffer: Buffer.from("synthetic workbook bytes"),
   });
   await page.getByRole("button", { name: "Review workbook" }).click();
-  await page.getByText(/Workbook reviewed\. Nothing has been staged or applied/).waitFor();
+  await expect(page.getByRole("status").filter({ hasText: "Workbook reviewed. Nothing has been staged or applied" })).toBeVisible();
   const importRow = page.getByRole("article", { name: "Import review row 2", exact: true });
   assert.equal(await importRow.getByLabel(/Product ·/).inputValue(), "PIZZA-A");
   assert.equal(await importRow.getByLabel(/Run template ·/).inputValue(), "TEMPLATE-A");
   await importRow.getByLabel("Production setup for import row 2", { exact: true }).selectOption("LINE-A");
+  const stageButton = page.getByRole("button", { name: "Stage 1 reviewed row(s) without changing schedules" });
+  await expect(stageButton).toBeEnabled();
+  await expectKeyboardReachable(page, stageButton, "schedule import staging action");
+  await expectNoSeriousAccessibilityViolations(page, "schedule import review desktop");
+  await page.setViewportSize({ width: 375, height: 812 });
+  await expectKeyboardReachable(page, stageButton, "schedule import phone staging action");
+  await expectNoSeriousAccessibilityViolations(page, "schedule import review phone");
+  await page.setViewportSize({ width: 1440, height: 1000 });
   api.loseNextImportResponse();
-  await page.getByRole("button", { name: "Stage 1 reviewed row(s) without changing schedules" }).click();
+  await stageButton.click();
   await page.getByText(/The exact request remains pending/).waitFor();
   assert.equal(api.getSchedule(DATE).runs.length, 2);
   const stageRequest = api.importRequests.at(-1);
