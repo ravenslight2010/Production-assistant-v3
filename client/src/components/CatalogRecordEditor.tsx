@@ -26,6 +26,13 @@ import {
   type SetupMasterListedRecord,
   type SetupMasterRecord,
 } from "../api";
+import {
+  findRecipeTemplateReferences,
+  recipeNames,
+  removedRecipeNames,
+  RECIPE_PRESET_KEYS,
+  validateRecipeTemplateCatalog,
+} from "../recipe-template-links";
 
 const FAMILY_LABELS: Record<SetupCatalogFamily, string> = {
   ingredients: "Ingredients and allergens",
@@ -137,9 +144,6 @@ const STRING_LIST_KEYS = new Set(setupCatalogCsvLimits.directoryKeys.filter((key
   "run-calc-brand-flavors", "run-calc-dough-recipe-presets", "run-calc-frontline-recipe-presets",
   "run-calc-cheese-recipe-presets", "run-calc-shift-start-time", "run-calc-production-start-time",
 ].includes(key)));
-const RECIPE_PRESET_KEYS = new Set([
-  "run-calc-dough-recipe-presets", "run-calc-frontline-recipe-presets", "run-calc-cheese-recipe-presets",
-]);
 const ALIAS_KINDS: Record<string, string[]> = {
   spec: ["brand", "flavor", "appType", "pepType", "cheeseIngredient", "doughIngredient", "sauceIngredient", "recipeName", "dieType", "crossFamilyRouting"],
   merge: ["ingredient", "mixes", "dough", "sauce", "cheese", "brand", "flavor"],
@@ -354,7 +358,7 @@ function RecipePresetCollectionEditor({ listKey, value, onChange, disabled }: {
     {nameError ? <div className="error-banner" role="alert">{nameError}</div> : null}
     <div className="flex flex-col gap-3 rounded-lg border border-border/60 bg-background/30 p-4 sm:flex-row sm:items-end sm:justify-between">
       <div><p className="text-sm font-semibold">{RECIPE_KIND_LABELS[listKey] ?? "Named recipes"}</p><p className="mt-1 text-xs leading-5 text-muted-foreground">Named {familyLabel.toLowerCase()} recipes. Saving stages the canonical manager-list record for Setup review; nothing is applied until a manager explicitly applies it.</p>
-        <p className="mt-2 text-xs leading-5 text-amber-300">Renaming a recipe does not update template fields that refer to its old name. Review exact references in the Recipe workspace and stage template changes separately.</p>
+        <p className="mt-2 text-xs leading-5 text-amber-300">Renaming a recipe does not update template fields. If a published template uses the exact name, the rename is blocked until that template is changed and separately Applied in Setup’s Production and shipping guides review.</p>
       </div>
       <label className="block min-w-0 text-xs font-medium sm:w-72">Search named recipes
         <input className="field mt-1.5 w-full" type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Name, variant, brand, flavor, or ingredient" />
@@ -502,13 +506,17 @@ function RunTemplateValuesEditor({ value, onChange, disabled }: {
   </div>;
 }
 
-function RecordForm({ family, recipeFocus, initial, disabled, onStage, onCancel }: {
+function RecordForm({ family, recipeFocus, initial, disabled, onStage, onCancel, scheduleCatalog, scheduleCatalogLoading, scheduleCatalogError, refreshScheduleCatalog }: {
   family: SetupCatalogFamily;
   recipeFocus: string | null;
   initial: ParsedSetupCatalogRecord;
   disabled: boolean;
   onStage: (request: SetupCatalogEditRequest) => Promise<boolean>;
   onCancel: () => void;
+  scheduleCatalog: ScheduleCatalog | null;
+  scheduleCatalogLoading: boolean;
+  scheduleCatalogError: string | null;
+  refreshScheduleCatalog: () => Promise<ScheduleCatalog>;
 }) {
   const [draft, setDraft] = useState<ParsedSetupCatalogRecord>(() => JSON.parse(JSON.stringify({
     code: initial.code, name: initial.name, data: initial.data,
@@ -516,18 +524,50 @@ function RecordForm({ family, recipeFocus, initial, disabled, onStage, onCancel 
   const [expectedFingerprint] = useState((initial as SetupCatalogListedRecord).fingerprint ?? null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [freshScheduleCatalog, setFreshScheduleCatalog] = useState<ScheduleCatalog | null>(null);
   const data = draft.data;
   const editing = expectedFingerprint !== null;
   const setData = (patch: RecordData) => setDraft((current) => ({ ...current, data: { ...current.data, ...patch } }));
   const setName = (name: string) => setDraft((current) => ({ ...current, name }));
   const derivedIdentity = ["die-line-defaults", "freezer-pull-items", "manager-lists", "aliases"].includes(family);
+  const recipePresetKey = family === "manager-lists" && RECIPE_PRESET_KEYS.has(draft.code) ? draft.code : null;
+  const removedNames = recipePresetKey ? removedRecipeNames(initial.data.value, data.value) : [];
+  const currentScheduleCatalog = freshScheduleCatalog ?? scheduleCatalog;
+  const affectedTemplateReferences = recipePresetKey && currentScheduleCatalog
+    ? findRecipeTemplateReferences(recipePresetKey, removedNames, currentScheduleCatalog.templates)
+    : [];
+  const recipeChangeBlocked = removedNames.length > 0
+    && (!currentScheduleCatalog || scheduleCatalogLoading || scheduleCatalogError !== null || affectedTemplateReferences.length > 0);
+
+  useEffect(() => {
+    setFreshScheduleCatalog(null);
+  }, [scheduleCatalog]);
 
   async function submit(event: FormEvent) {
     event.preventDefault();
     if (disabled || saving) return;
+    if (recipeChangeBlocked) {
+      setError("Resolve the listed template references before staging this recipe change.");
+      return;
+    }
     setSaving(true);
     setError(null);
     try {
+      if (recipePresetKey && removedNames.length > 0) {
+        let latestScheduleCatalog: ScheduleCatalog;
+        try {
+          latestScheduleCatalog = await refreshScheduleCatalog();
+        } catch {
+          setError("Published template references could not be refreshed. Refresh Setup records and retry; recipe name changes stay blocked.");
+          return;
+        }
+        setFreshScheduleCatalog(latestScheduleCatalog);
+        const latestReferences = findRecipeTemplateReferences(recipePresetKey, removedNames, latestScheduleCatalog.templates);
+        if (latestReferences.length > 0) {
+          setError("This recipe name is still used by the published templates listed below. Edit and Apply those templates in their separate review before retrying.");
+          return;
+        }
+      }
       const record = parseSetupCatalogRecord(family, draft);
       const staged = await onStage({ requestId: crypto.randomUUID(), family, record, expectedFingerprint });
       if (staged) onCancel();
@@ -621,6 +661,37 @@ function RecordForm({ family, recipeFocus, initial, disabled, onStage, onCancel 
       <ManagerValueEditor listKey={draft.code} value={data.value} disabled={disabled} onChange={(value) => setDraft((current) => ({
         ...current, data: { key: current.code, value },
       }))} />
+      {recipePresetKey && removedNames.length > 0 && recipeChangeBlocked ? (
+        <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-4 text-xs leading-5 text-amber-200"
+          role="alert" aria-label="Recipe rename blocked">
+          <p className="font-semibold text-foreground">Recipe change blocked until template links are safe</p>
+          {scheduleCatalogLoading ? (
+            <p className="mt-2">Checking published production templates. This change cannot be staged until the check finishes.</p>
+          ) : null}
+          {scheduleCatalogError ? (
+            <p className="mt-2">Published template references could not be checked. Refresh Setup records and retry; recipe name changes stay blocked until they can be verified.</p>
+          ) : null}
+          {affectedTemplateReferences.length > 0 ? (
+            <>
+              <p className="mt-2">These exact template fields still use the recipe name being changed or removed:</p>
+              <ul className="mt-2 list-disc space-y-1 pl-5">
+                {affectedTemplateReferences.map((reference) => (
+                  <li key={`${reference.code}:${reference.fieldLabel}:${reference.recipeName}`}>
+                    <strong>{reference.name} ({reference.code})</strong>
+                    {" — "}
+                    {reference.fieldLabel} (“{reference.recipeName}”)
+                    {reference.brand ? ` · ${reference.brand}` : ""}
+                    {reference.flavor ? ` / ${reference.flavor}` : ""}
+                  </li>
+                ))}
+              </ul>
+              <p className="mt-3">
+                To keep V3’s review paths separate, cancel this draft, open “Production and shipping guides,” change each listed template to an existing recipe and Apply it, then retry. For a rename, first add and Apply the replacement recipe, update and Apply each listed template, and only then remove the old name. Existing run snapshots are not changed.
+              </p>
+            </>
+          ) : null}
+        </div>
+      ) : null}
     </div> : null}
 
     {family === "aliases" ? <div className="space-y-4">
@@ -638,7 +709,9 @@ function RecordForm({ family, recipeFocus, initial, disabled, onStage, onCancel 
 
     {error ? <div className="error-banner" role="alert">{error}</div> : null}
     <div className="flex flex-wrap gap-3 border-t border-border/70 pt-5">
-      <button type="submit" className="button-primary" disabled={disabled || saving}>{saving ? "Staging…" : "Stage typed edit"}</button>
+      <button type="submit" className="button-primary" disabled={disabled || saving || recipeChangeBlocked}>
+        {saving ? "Checking and staging…" : recipeChangeBlocked ? "Resolve template links first" : "Stage typed edit"}
+      </button>
       <button type="button" className="button-secondary" disabled={saving} onClick={onCancel}>Cancel</button>
     </div>
   </form>;
@@ -714,6 +787,7 @@ export function CatalogRecordEditor({ family, recipeFocus = null, online, disabl
   const [query, setQuery] = useState("");
   const [needsReviewOnly, setNeedsReviewOnly] = useState(false);
   const [scheduleCatalog, setScheduleCatalog] = useState<ScheduleCatalog | null>(null);
+  const [scheduleCatalogLoading, setScheduleCatalogLoading] = useState(false);
   const [scheduleCatalogError, setScheduleCatalogError] = useState<string | null>(null);
   const records = useMemo(() => catalogs[family], [catalogs, family]);
   const visibleRecords = useMemo(() => {
@@ -735,46 +809,61 @@ export function CatalogRecordEditor({ family, recipeFocus = null, online, disabl
 
   useEffect(() => {
     let active = true;
+    let requestVersion = 0;
     setScheduleCatalog(null);
     setScheduleCatalogError(null);
-    if (family !== "manager-lists" || !recipeFocus || !online) return () => { active = false; };
-    void getScheduleCatalog().then((catalog) => {
-      if (active) setScheduleCatalog(catalog);
-    }).catch((cause: unknown) => {
-      if (active) setScheduleCatalogError(cause instanceof Error ? cause.message : "Published recipe references could not be loaded.");
-    });
-    return () => { active = false; };
-  }, [family, recipeFocus, online]);
+    if (family !== "manager-lists" || !online) {
+      setScheduleCatalogLoading(false);
+      return () => { active = false; };
+    }
+    const loadScheduleCatalog = async () => {
+      const currentVersion = ++requestVersion;
+      setScheduleCatalogLoading(true);
+      setScheduleCatalogError(null);
+      try {
+        const catalog = await getScheduleCatalog();
+        validateRecipeTemplateCatalog(catalog.templates);
+        if (active && currentVersion === requestVersion) setScheduleCatalog(catalog);
+      } catch (cause: unknown) {
+        if (active && currentVersion === requestVersion) {
+          setScheduleCatalog(null);
+          setScheduleCatalogError(cause instanceof Error ? cause.message : "Published recipe references could not be loaded.");
+        }
+      } finally {
+        if (active && currentVersion === requestVersion) setScheduleCatalogLoading(false);
+      }
+    };
+    const reload = () => { void loadScheduleCatalog(); };
+    void loadScheduleCatalog();
+    window.addEventListener("fieldline:v3:setup-catalog-changed", reload);
+    return () => {
+      active = false;
+      window.removeEventListener("fieldline:v3:setup-catalog-changed", reload);
+    };
+  }, [family, online]);
 
-  const focusedRecipeNames = useMemo(() => {
-    const listRecord = focusedRecords[0];
-    const value = listRecord?.data.value;
-    return value && typeof value === "object" && !Array.isArray(value) ? Object.keys(value as Record<string, unknown>) : [];
-  }, [focusedRecords]);
+  const focusedRecipeNames = useMemo(() => recipeNames(focusedRecords[0]?.data.value), [focusedRecords]);
   const templateReferences = useMemo(() => {
     if (!scheduleCatalog || !recipeFocus) return [];
-    const fields = recipeFocus === "run-calc-dough-recipe-presets"
-      ? [{ key: "doughRecipeName", station: "Dough" }]
-      : recipeFocus === "run-calc-frontline-recipe-presets"
-        ? [{ key: "frontlineRecipeName", station: "Sauce" }]
-        : [
-            { key: "app1CheeseRecipeName", station: "Cheese applicator 1" },
-            { key: "app2CheeseRecipeName", station: "Cheese applicator 2" },
-            { key: "app3CheeseRecipeName", station: "Cheese applicator 3" },
-            { key: "app4CheeseRecipeName", station: "Cheese applicator 4" },
-          ];
-    const refs: { recipeName: string; code: string; name: string; brand: string | null; flavor: string | null; station: string }[] = [];
-    for (const template of scheduleCatalog.templates) {
-      const values = template.values as Record<string, unknown>;
-      for (const field of fields) {
-        const recipeName = values[field.key];
-        if (typeof recipeName === "string" && focusedRecipeNames.includes(recipeName)) {
-          refs.push({ recipeName, code: template.code, name: template.name, brand: template.brand, flavor: template.flavor, station: field.station });
-        }
-      }
-    }
-    return refs;
+    return findRecipeTemplateReferences(recipeFocus, focusedRecipeNames, scheduleCatalog.templates);
   }, [scheduleCatalog, recipeFocus, focusedRecipeNames]);
+
+  async function refreshScheduleCatalogForRename(): Promise<ScheduleCatalog> {
+    setScheduleCatalogLoading(true);
+    setScheduleCatalogError(null);
+    try {
+      const catalog = await getScheduleCatalog();
+      validateRecipeTemplateCatalog(catalog.templates);
+      setScheduleCatalog(catalog);
+      return catalog;
+    } catch (cause: unknown) {
+      setScheduleCatalog(null);
+      setScheduleCatalogError(cause instanceof Error ? cause.message : "Published recipe references could not be refreshed.");
+      throw cause;
+    } finally {
+      setScheduleCatalogLoading(false);
+    }
+  }
 
   async function load(append = false) {
     if (!online) return;
@@ -816,7 +905,10 @@ export function CatalogRecordEditor({ family, recipeFocus = null, online, disabl
       : "Create or revise one record with family-specific fields. Every save enters the same staged review, Apply, history, and Undo lifecycle as CSV."}</p>
     <div className="mt-4 flex flex-wrap gap-3">
       {!recipeFocus ? <button type="button" className="button-primary" disabled={disabled || !online} onClick={() => setEditor(emptyRecord(family))}><Plus className="h-4 w-4" />Create record</button> : null}
-      <button type="button" className="button-secondary" disabled={disabled || !online || loading} onClick={() => void load(false)}><RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />Refresh records</button>
+      <button type="button" className="button-secondary" disabled={disabled || !online || loading} onClick={() => {
+        void load(false);
+        if (family === "manager-lists") void refreshScheduleCatalogForRename().catch(() => undefined);
+      }}><RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />Refresh records</button>
     </div>
     {error ? <div className="error-banner" role="alert">{error}</div> : null}
     {!online && !records ? <p className="mt-4 rounded-lg border border-dashed border-border p-4 text-sm text-muted-foreground">Offline read-only view. Reconnect to load this family; no writes are queued.</p> : null}
@@ -849,13 +941,13 @@ export function CatalogRecordEditor({ family, recipeFocus = null, online, disabl
     {recipeFocus ? <section className="mt-4 rounded-lg border border-border/60 bg-background/30 p-4" aria-label="Published recipe references">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div><p className="text-xs font-semibold">Published template references</p><p className="mt-1 text-xs text-muted-foreground">Exact recipe-name matches in the current server schedule catalog only.</p></div>
-        <span className="status-pill">{scheduleCatalog ? `${templateReferences.length} refs` : scheduleCatalogError ? "Unavailable" : online ? "Loading" : "Offline"}</span>
+        <span className="status-pill">{scheduleCatalogLoading ? "Loading" : scheduleCatalog ? `${templateReferences.length} refs` : scheduleCatalogError ? "Unavailable" : "Offline"}</span>
       </div>
       {scheduleCatalogError ? <p className="mt-3 text-xs leading-5 text-amber-300" role="status">{scheduleCatalogError} References are not inferred.</p> : null}
       {scheduleCatalog && templateReferences.length ? <ul className="mt-3 divide-y divide-border/60">
-        {templateReferences.map((reference) => <li className="flex flex-wrap items-center justify-between gap-2 py-2 text-xs" key={`${reference.recipeName}:${reference.code}:${reference.station}`}>
+        {templateReferences.map((reference) => <li className="flex flex-wrap items-center justify-between gap-2 py-2 text-xs" key={`${reference.recipeName}:${reference.code}:${reference.fieldLabel}`}>
           <span className="font-medium">{reference.recipeName}</span><span className="font-mono text-muted-foreground">{reference.code}</span>
-          <span className="text-muted-foreground">{reference.station} · {reference.name}{reference.brand ? ` · ${reference.brand}` : ""}{reference.flavor ? ` / ${reference.flavor}` : ""}</span>
+          <span className="text-muted-foreground">{reference.fieldLabel} · {reference.name}{reference.brand ? ` · ${reference.brand}` : ""}{reference.flavor ? ` / ${reference.flavor}` : ""}</span>
         </li>)}
       </ul> : null}
       {scheduleCatalog && templateReferences.length === 0 ? <p className="mt-3 text-xs leading-5 text-muted-foreground">No exact published run-template reference found for these named recipes.</p> : null}
@@ -868,7 +960,9 @@ export function CatalogRecordEditor({ family, recipeFocus = null, online, disabl
     {nextCursor ? <button type="button" className="button-secondary mt-4 w-full" disabled={disabled || !online || loadingMore}
       onClick={() => void load(true)}>{loadingMore ? "Loading…" : "Load next 100 records"}</button> : null}
     {editor ? <RecordForm key={`${family}:${editor.code}:${(editor as SetupCatalogListedRecord).fingerprint ?? "new"}`} family={family} recipeFocus={recipeFocus} initial={editor}
-      disabled={disabled || !online} onStage={onStage} onCancel={() => setEditor(null)} /> : null}
+      disabled={disabled || !online} onStage={onStage} onCancel={() => setEditor(null)}
+      scheduleCatalog={scheduleCatalog} scheduleCatalogLoading={scheduleCatalogLoading} scheduleCatalogError={scheduleCatalogError}
+      refreshScheduleCatalog={refreshScheduleCatalogForRename} /> : null}
   </section>;
 }
 
