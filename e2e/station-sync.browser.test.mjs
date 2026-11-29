@@ -203,9 +203,6 @@ async function installManagerApi(context, baseUrl, initialRun = null) {
     if (path === `/api/v3/runs/${RUN_ID}/operational` && method === "GET") {
       operationalReads.push(request.headers()["if-none-match"] ?? null);
       const etag = `"${run.revision}"`;
-      if (request.headers()["if-none-match"] === etag) {
-        return route.fulfill({ status: 304, headers: { ETag: etag } });
-      }
       return json(route, operationalSnapshot(run), 200, { ETag: etag });
     }
     if (path === `/api/v3/runs/${RUN_ID}/fill-missing` && method === "GET") {
