@@ -626,6 +626,7 @@ test("source workbook review gates edits, preserves source summaries on exact re
   assert.equal(await page.getByLabel("Source workbook file", { exact: true }).getAttribute("multiple"), "");
   await family.selectOption("spec-sheets");
   await page.getByLabel("Source workbook file", { exact: true }).setInputFiles({ name: "source.xlsx", mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", buffer: Buffer.from("synthetic workbook bytes") });
+  await expect(page.getByRole("button", { name: "Preview workbook", exact: true })).toBeEnabled();
   await page.getByRole("button", { name: "Preview workbook", exact: true }).click();
   await page.getByText(/Deterministic preview loaded\. Nothing has been staged or applied/).waitFor();
   const first = page.getByRole("article", { name: "Source record 1", exact: true });
@@ -747,6 +748,7 @@ test("applying a reviewed explicit-unit decimal keeps the exact persisted quanti
     mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
     buffer: Buffer.from("synthetic decimal sauce workbook"),
   });
+  await expect(page.getByRole("button", { name: "Preview workbook", exact: true })).toBeEnabled();
   await page.getByRole("button", { name: "Preview workbook", exact: true }).click();
   await page.getByText(/Deterministic preview loaded\. Nothing has been staged or applied/).waitFor();
   const sourceRecord = page.getByRole("article", { name: "Source record 1", exact: true });
@@ -782,6 +784,7 @@ test("mixed workbooks queue independently and leave only after confirmed staging
   assert.equal(await page.getByLabel("Source workbook file", { exact: true }).evaluate((input) => input.files.length), 0);
 
   async function previewAndStage(rejectFirst = false) {
+    await expect(page.getByRole("button", { name: "Preview workbook", exact: true })).toBeEnabled();
     await page.getByRole("button", { name: "Preview workbook", exact: true }).click();
     await page.getByText(/Deterministic preview loaded\. Nothing has been staged or applied/).waitFor();
     for (const index of [1, 2]) {
@@ -801,6 +804,7 @@ test("mixed workbooks queue independently and leave only after confirmed staging
     await page.getByText(/Reviewed source records staged\. Review the stored records/).waitFor();
   }
 
+  await expect(page.getByRole("button", { name: "Preview workbook", exact: true })).toBeEnabled();
   await page.getByRole("button", { name: "Preview workbook", exact: true }).click();
   await page.getByText(/Deterministic preview loaded/).waitFor();
   await page.getByRole("button", { name: "Close workbook preview", exact: true }).click();
@@ -899,6 +903,7 @@ test("cheese source review requires an explicit applicator slot before staging",
   await page.goto(`${baseUrl}/#setup`);
   await page.getByLabel("Source workbook family", { exact: true }).selectOption("cheese-mix-specs");
   await page.getByLabel("Source workbook file", { exact: true }).setInputFiles({ name: "cheese.xlsx", mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", buffer: Buffer.from("synthetic workbook bytes") });
+  await expect(page.getByRole("button", { name: "Preview workbook", exact: true })).toBeEnabled();
   await page.getByRole("button", { name: "Preview workbook", exact: true }).click();
   const candidate = page.getByRole("article", { name: "Source record 1", exact: true });
   await candidate.getByLabel("Reviewed and confirmed", { exact: true }).check();
