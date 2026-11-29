@@ -351,7 +351,12 @@ async function installSetupApi(context, baseUrl, { manager = true, seedSetup2 = 
       const body = request.postDataJSON();
       assert.equal(request.headers()["x-csrf-token"], CSRF_TOKEN);
       assert.deepEqual(Object.keys(body).sort(), ["family", "fileName", "workbookBase64"]);
-      assert.equal(Buffer.from(body.workbookBase64, "base64").toString(), "synthetic workbook bytes");
+      const workbookText = Buffer.from(body.workbookBase64, "base64").toString();
+      assert.ok([
+        "synthetic workbook bytes",
+        "synthetic workbook revision omitting saved setup",
+        "synthetic decimal sauce workbook",
+      ].includes(workbookText));
       if (body.family === "cheese-mix-specs") {
         return json(route, {
           family: body.family, targetFamily: "run-templates", parserVersion: "v1-source-import/2",
@@ -359,6 +364,30 @@ async function installSetupApi(context, baseUrl, { manager = true, seedSetup2 = 
           records: [{ source: "cheese.xlsx / Sheet1 / row 2", targetFamily: "run-templates", record: {
             code: "CHEESE-SOURCE", name: "Cheese Source", data: { brand: "Brand", flavor: "Original", values: {} },
           }, sourceDetails: { recipe: "Mozzarella" } }],
+        });
+      }
+      if (body.fileName === "revision-2.xlsx") {
+        return json(route, {
+          family: body.family, targetFamily: "run-templates", parserVersion: "v1-source-import/2",
+          fileSha256: "f".repeat(64), sourceRows: 1, proposedRows: 1, skippedRows: 0, unresolvedRows: [],
+          records: [{ source: "revision-2.xlsx / Profiles / row 2", targetFamily: "run-templates", record: {
+            code: "SOURCE-A", name: "Source A", data: { brand: "Brand", flavor: "Original", values: { targetDoughballWeight: 5 } },
+          }, sourceDetails: { cells: { A2: "SOURCE-A", B2: "Source A" } } }],
+        });
+      }
+      if (body.fileName === "decimal-sauce.xlsx") {
+        return json(route, {
+          family: body.family, targetFamily: "run-templates", parserVersion: "v1-source-import/2",
+          fileSha256: "d".repeat(64), sourceRows: 1, proposedRows: 1, skippedRows: 0, unresolvedRows: [],
+          records: [{ source: "decimal-sauce.xlsx / Sauce / row 3", targetFamily: "run-templates", record: {
+            code: "DECIMAL-SAUCE", name: "Synthetic Decimal Sauce", data: {
+              brand: "Synthetic Brand", flavor: "Classic",
+              values: {
+                frontlineRecipeName: "Synthetic Decimal Sauce",
+                frontlineRecipe: [{ ingredient: "Water", lbs: 0.125 }],
+              },
+            },
+          }, sourceDetails: { cells: { C3: "0.125", D3: "lb" } } }],
         });
       }
       return json(route, {
@@ -635,6 +664,73 @@ test("source workbook review gates edits, preserves source summaries on exact re
   await context.close();
 });
 
+test("applying a workbook revision preserves a saved setup row omitted from its synthetic source", { timeout: 90_000 }, async (t) => {
+  const baseUrl = await serveDist(t);
+  const context = await openBrowser(t);
+  const api = await installSetupApi(context, baseUrl);
+  const savedSetup = {
+    code: "SOURCE-B",
+    name: "Saved manual setup",
+    data: { brand: "Brand", flavor: "Manual", values: { sauceOzPerPizza: 4 } },
+  };
+  api.appliedRecords.set(savedSetup.code, structuredClone(savedSetup));
+  const page = await context.newPage();
+  const errors = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  await page.goto(`${baseUrl}/#setup`);
+  await page.getByLabel("Source workbook family", { exact: true }).selectOption("spec-sheets");
+  await page.getByLabel("Source workbook file", { exact: true }).setInputFiles({
+    name: "revision-2.xlsx",
+    mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    buffer: Buffer.from("synthetic workbook revision omitting saved setup"),
+  });
+  await page.getByRole("button", { name: "Preview workbook", exact: true }).click();
+  await page.getByText(/Deterministic preview loaded\. Nothing has been staged or applied/).waitFor();
+  const sourceRecord = page.getByRole("article", { name: "Source record 1", exact: true });
+  await sourceRecord.getByText("SOURCE-A — Source A", { exact: true }).waitFor();
+  assert.equal(await page.getByRole("article", { name: "Source record 2", exact: true }).count(), 0);
+  await sourceRecord.getByLabel("Reviewed and confirmed", { exact: true }).check();
+  await page.getByRole("button", { name: "Stage reviewed source records", exact: true }).click();
+  await page.getByText(/Reviewed source records staged\. Review the stored records/).waitFor();
+  assert.equal(api.appliedRecords.get(savedSetup.code).data.values.sauceOzPerPizza, 4);
+  const review = page.getByRole("region", { name: "Setup import review", exact: true });
+  await review.getByRole("button", { name: "Apply reviewed import", exact: true }).click();
+  await page.getByText(/1 setup rows created and 0 updated\./).waitFor();
+  assert.deepEqual(api.appliedRecords.get(savedSetup.code), savedSetup);
+  assert.equal(api.appliedRecords.get("SOURCE-A").data.values.targetDoughballWeight, 5);
+  assert.deepEqual(errors, []);
+  await context.close();
+});
+
+test("applying a reviewed explicit-unit decimal keeps the exact persisted quantity", { timeout: 90_000 }, async (t) => {
+  const baseUrl = await serveDist(t);
+  const context = await openBrowser(t);
+  const api = await installSetupApi(context, baseUrl);
+  const page = await context.newPage();
+  const errors = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  await page.goto(`${baseUrl}/#setup`);
+  await page.getByLabel("Source workbook family", { exact: true }).selectOption("sauce-guides");
+  await page.getByLabel("Source workbook file", { exact: true }).setInputFiles({
+    name: "decimal-sauce.xlsx",
+    mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    buffer: Buffer.from("synthetic decimal sauce workbook"),
+  });
+  await page.getByRole("button", { name: "Preview workbook", exact: true }).click();
+  await page.getByText(/Deterministic preview loaded\. Nothing has been staged or applied/).waitFor();
+  const sourceRecord = page.getByRole("article", { name: "Source record 1", exact: true });
+  await sourceRecord.getByLabel("Reviewed and confirmed", { exact: true }).check();
+  await page.getByRole("button", { name: "Stage reviewed source records", exact: true }).click();
+  await page.getByText(/Reviewed source records staged\. Review the stored records/).waitFor();
+  const review = page.getByRole("region", { name: "Setup import review", exact: true });
+  assert.match(await review.getByLabel("Values for DECIMAL-SAUCE", { exact: true }).textContent(), /0\.125/u);
+  await review.getByRole("button", { name: "Apply reviewed import", exact: true }).click();
+  await page.getByText(/1 setup rows created and 0 updated\./).waitFor();
+  assert.equal(api.appliedRecords.get("DECIMAL-SAUCE").data.values.frontlineRecipe[0].lbs, 0.125);
+  assert.deepEqual(errors, []);
+  await context.close();
+});
+
 test("mixed workbooks queue independently and leave only after confirmed staging", { timeout: 90_000 }, async (t) => {
   const baseUrl = await serveDist(t);
   const context = await openBrowser(t);
@@ -752,6 +848,8 @@ test("combined review retries exactly, reopens canonical history, and links deci
   await page.getByText(/1 setup rows created and 0 updated\./).waitFor();
   assert.equal(api.imports.get(IMPORT_ID).status, "applied");
   assert.equal(api.imports.get(SECOND_IMPORT_ID).status, "staged", "individual Apply must not apply other corpus imports");
+  assert.equal(api.appliedRecords.has("run-calc-dough-recipe-presets"), false,
+    "the visible missing dough dependency must not become a persisted recipe stub");
   await projection.getByText("applied", { exact: true }).first().waitFor();
 
   await page.reload();
