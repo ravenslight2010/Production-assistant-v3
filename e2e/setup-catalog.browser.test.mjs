@@ -5,6 +5,7 @@ import test from "node:test";
 import { chromium, expect, firefox, webkit } from "playwright/test";
 import { parseSetupCatalogCsv, parseSetupCatalogRecord } from "../core/setup-catalog-csv.mjs";
 import { parseSetupMasterRecord } from "../core/setup-master-records.mjs";
+import { expectKeyboardReachable, expectNoSeriousAccessibilityViolations } from "./accessibility-support.mjs";
 
 const CSRF_TOKEN = "b".repeat(43);
 const STAFF_ID = "75000000-0000-4000-8000-000000000001";
@@ -549,15 +550,23 @@ test("React setup catalog stages without applying, retries exactly, applies, und
   assert.equal(api.appliedRecords.size, 0, "staging must not apply setup values");
   const originalRequest = [...api.requests.values()][0];
   await page.getByRole("button", { name: "Retry the same staging request", exact: true }).click();
-  await page.getByText(/The previous staging request was confirmed\. The canonical setup review has been reloaded\./).waitFor();
+  await expect(page.getByRole("status").filter({ hasText: "The previous staging request was confirmed. The canonical setup review has been reloaded." })).toBeVisible();
   assert.equal(api.imports.size, 1, "exact retry must not create a second import");
   assert.deepEqual([...api.requests.values()], [originalRequest]);
   const review = page.getByRole("region", { name: "Setup import review" });
   await review.getByText("Browser Reviewed Flour", { exact: true }).waitFor();
   await review.getByLabel("Values for BROWSER-ING", { exact: true }).waitFor();
   assert.equal(api.appliedRecords.size, 0, "record review remains unapplied");
+  const applyButton = page.getByRole("button", { name: "Apply reviewed import", exact: true });
+  await expect(applyButton).toBeEnabled();
+  await expectKeyboardReachable(page, applyButton, "setup import Apply action");
+  await expectNoSeriousAccessibilityViolations(page, "setup import review desktop");
+  await page.setViewportSize({ width: 375, height: 812 });
+  await expectKeyboardReachable(page, applyButton, "setup import phone Apply action");
+  await expectNoSeriousAccessibilityViolations(page, "setup import review phone");
+  await page.setViewportSize({ width: 1440, height: 1000 });
 
-  await page.getByRole("button", { name: "Apply reviewed import", exact: true }).click();
+  await applyButton.click();
   await page.getByText(/1 setup rows created and 0 updated\. Canonical history reloaded\./).waitFor();
   assert.equal(api.appliedRecords.get("BROWSER-ING").name, "Browser Reviewed Flour");
   await review.getByText("applied", { exact: true }).waitFor();

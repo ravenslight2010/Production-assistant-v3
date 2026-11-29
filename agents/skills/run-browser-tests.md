@@ -86,11 +86,33 @@ unexpected diff disappear, and do not commit ignored failure artifacts.
 
 ## Accessibility
 
-`e2e/qc-accessibility.browser.test.mjs` uses `@axe-core/playwright` and asserts
-zero serious/critical violations after stable rendering, alongside keyboard and
-focus scenarios. Let transitions settle before scanning; do not weaken the rule
-set or exclude a genuinely broken control. Automated scans do not replace manual
-screen-reader or visual-contrast review.
+`e2e/accessibility-support.mjs` provides the shared `@axe-core/playwright`
+scanner and bounded Tab-navigation assertions. Representative desktop and phone
+states are covered in:
+
+| State | Existing browser suite |
+| --- | --- |
+| Staff sign-in, account error and confirmation announcements | `e2e/accounts.browser.test.mjs` |
+| Active run cockpit, editable target speed and lifecycle status | `e2e/station-sync.browser.test.mjs` |
+| Workbook review mappings and staging action | `e2e/schedule.browser.test.mjs` |
+| Canonical setup import review and explicit Apply action | `e2e/setup-catalog.browser.test.mjs` |
+| QC recording, review, denial, references and advisories | `e2e/qc-accessibility.browser.test.mjs` |
+
+Scans assert zero serious/critical violations after stable rendering. Static
+copies avoid polling during axe evaluation, while keyboard assertions exercise
+the real page. Every form, including unnamed forms, retains the regional ARIA
+checks. After closing a snapshot, restore the original page and reset the
+sequential focus starting point before sending Tab keys; otherwise Firefox may
+resume navigation from the previous control rather than the document start.
+
+The normal three-engine browser matrix discovers these suites automatically.
+Failures retain synthetic screenshots and violation/focus diagnostics under
+`test-results/accessibility/`, uploaded by the `Test` workflow for seven days.
+Never use private source files or real credentials in these fixtures.
+
+Let transitions settle before scanning; do not weaken the rule set or exclude a
+genuinely broken control. Automated scans and keyboard smoke tests do not replace
+manual screen-reader or visual-contrast review.
 
 ## Evidence boundary
 
