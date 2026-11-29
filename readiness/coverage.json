@@ -37,7 +37,8 @@
       "0027-api-runtime-function-grants.test.sql", "0028-run-line-timing-command.test.sql",
       "0029-fill-missing-learned-values.test.sql", "0030-run-outcome-command.test.sql",
       "0031-recurring-import-staging.test.sql", "0032-qc-advisory-references.test.sql",
-      "0033-schedule-qa-and-reorder.test.sql", "cutover-transfer-rehearsal.test.sql"
+      "0033-schedule-qa-and-reorder.test.sql", "supported-upgrade-rehearsal.test.sql",
+      "cutover-transfer-rehearsal.test.sql"
     ],
     "e2e": [
       "accounts.browser.test.mjs", "inventory.browser.test.mjs", "mix-plan.browser.test.mjs",
@@ -65,9 +66,9 @@
     {"id":"imports","owner":"import-maintainer","sources":["core/*import*","core/*setup*","core/private-source*","core/workbook*","core/combined*","core/cutover*"],"groups":["core","db","server","e2e"],"invariants":["native-units","review-before-apply","exact-links-only","private-fidelity"],"lanes":["public","database","chromium","private-workbooks"],"state":"partial"},
     {"id":"run-domain","owner":"domain-maintainer","sources":["core/**"],"groups":["core","db","server"],"invariants":["revision-fencing","idempotency","run-snapshots","station-timing"],"lanes":["public","database"],"state":"covered"},
     {"id":"api-auth","owner":"api-maintainer","sources":["server/**","api/**"],"groups":["server","db","e2e"],"invariants":["session-csrf","role-isolation","exact-bodies","persisted-reload","memory-hard-password-receipts"],"lanes":["public","database","static-security"],"state":"partial"},
-    {"id":"database","owner":"database-maintainer","sources":["db/**"],"groups":["db","server"],"invariants":["fresh-and-repeat","execute-only-role","supported-upgrade","atomic-commands"],"lanes":["database"],"state":"partial"},
-    {"id":"client","owner":"client-maintainer","sources":["client/**","e2e/**"],"groups":["e2e","web"],"invariants":["explicit-save","accessible-keyboard","offline-read-only","reconnect","responsive-layout"],"lanes":["chromium","firefox","webkit","windows"],"state":"partial"},
-    {"id":"web-logic","owner":"client-maintainer","sources":["web/**"],"groups":["web","e2e"],"invariants":["write-gating","polling-cadence","service-worker-lifecycle"],"lanes":["public","chromium"],"state":"partial"},
+    {"id":"database","owner":"database-maintainer","sources":["db/**"],"groups":["db","server"],"invariants":["fresh-and-repeat","execute-only-role","supported-upgrade","atomic-commands"],"lanes":["database"],"state":"covered"},
+    {"id":"client","owner":"client-maintainer","sources":["client/**","e2e/**"],"groups":["e2e","web"],"invariants":["explicit-save","accessible-keyboard","offline-read-only","reconnect","responsive-layout"],"lanes":["chromium","firefox","webkit","windows"],"state":"covered"},
+    {"id":"web-logic","owner":"client-maintainer","sources":["web/**"],"groups":["web","e2e"],"invariants":["write-gating","polling-cadence","service-worker-lifecycle"],"lanes":["public","chromium"],"state":"covered"},
     {"id":"readiness","owner":"release-maintainer","sources":["scripts/**","readiness/**",".github/**","package.json","pnpm-lock.yaml",".npmrc",".nvmrc",".gitignore"],"groups":["scripts"],"invariants":["exact-revision","fail-closed","no-private-leak","coverage-traceability"],"lanes":["contract","coverage","static-security"],"state":"partial"},
     {"id":"agent-tooling","owner":"agent-maintainer","sources":["agents/scripts/**"],"groups":["agents/scripts"],"invariants":["valid-links","no-credentials","safe-smoke-protocol"],"lanes":["contract","public"],"state":"covered"}
   ]
