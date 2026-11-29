@@ -46,6 +46,23 @@ Run the smallest failing file while diagnosing, then rerun the complete affected
 engine and the full browser matrix before publication. A Chromium-only pass does
 not establish WebKit or Firefox behavior.
 
+## Repeated stability coverage
+
+After building and installing the selected engine, run:
+
+```sh
+node scripts/run-browser-stability.mjs chromium
+node scripts/run-browser-stability.mjs webkit
+```
+
+Each command runs `accounts`, `inventory`, and `schedule` three times with
+cross-platform per-test and per-file deadlines. The runner writes one sanitized
+JSON outcome record per execution under `test-results/browser-stability/`; raw
+child output, screenshots, traces, browser state, and operational captures are
+not retained. It sets `V3_BROWSER_CAPTURE_SCREENSHOTS=0` for the schedule file
+without skipping assertions. The hosted `Browser stability` workflow is
+weekly/manual and does not block ordinary pull requests.
+
 ## Write reliable scenarios
 
 - Await Playwright actions and web-first assertions. Use role/label locators

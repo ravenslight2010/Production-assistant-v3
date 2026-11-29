@@ -10,7 +10,9 @@ async function retainFailure(page, state, evidence) {
   await writeFile(new URL(`${name}.json`, directory), JSON.stringify({
     state, engine, viewport: page.viewportSize(), ...evidence,
   }, null, 2));
-  await page.screenshot({ path: new URL(`${name}.png`, directory).pathname, fullPage: true });
+  if (process.env.V3_BROWSER_CAPTURE_SCREENSHOTS !== "0") {
+    await page.screenshot({ path: new URL(`${name}.png`, directory).pathname, fullPage: true });
+  }
 }
 
 const REGIONAL_RULES = [
@@ -83,8 +85,12 @@ export async function expectKeyboardReachable(page, target, state, maxTabStops =
     if (previous === null) document.body.removeAttribute("tabindex");
     else document.body.setAttribute("tabindex", previous);
   });
+  const engine = process.env.BROWSER ?? process.env.BROWSER_ENGINE ?? "chromium";
+  // Safari's default keyboard mode skips buttons and links unless full access
+  // is requested with Option+Tab; Playwright spells that modifier "Alt".
+  const tabKey = engine === "webkit" && process.platform === "darwin" ? "Alt+Tab" : "Tab";
   for (let index = 0; index < maxTabStops; index += 1) {
-    await page.keyboard.press("Tab");
+    await page.keyboard.press(tabKey);
     focusTrail.push(await page.evaluate(() => {
       const active = document.activeElement;
       return `${active?.tagName}:${active?.getAttribute("id") ?? active?.getAttribute("aria-label") ?? active?.closest("label")?.textContent?.trim().slice(0, 60) ?? active?.textContent?.trim().slice(0, 60)}`;

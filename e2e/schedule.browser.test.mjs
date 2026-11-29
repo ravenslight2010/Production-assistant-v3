@@ -352,7 +352,8 @@ test("React schedule confirms commands, exact retry, conflicts, import review, a
   await expectKeyboardReachable(page, stageButton, "schedule import staging action");
   await expectNoSeriousAccessibilityViolations(page, "schedule import review desktop");
   await page.setViewportSize({ width: 375, height: 812 });
-  await expectKeyboardReachable(page, stageButton, "schedule import phone staging action");
+  // Native Firefox date inputs consume multiple Tab presses at the same DOM element.
+  await expectKeyboardReachable(page, stageButton, "schedule import phone staging action", 80);
   await expectNoSeriousAccessibilityViolations(page, "schedule import review phone");
   await page.setViewportSize({ width: 1440, height: 1000 });
   api.loseNextImportResponse();
@@ -376,10 +377,14 @@ test("React schedule confirms commands, exact retry, conflicts, import review, a
   assert.equal(api.importRequests.at(-1).body.requestId, applyRequest.body.requestId);
   assert.equal(api.getSchedule(DATE).runs.length, 3);
   const canonicalPanel = page.getByTestId("canonical-schedule-import");
-  await canonicalPanel.screenshot({ path: "/tmp/v3-schedule-canonical-desktop.png" });
+  if (process.env.V3_BROWSER_CAPTURE_SCREENSHOTS !== "0") {
+    await canonicalPanel.screenshot({ path: "/tmp/v3-schedule-canonical-desktop.png" });
+  }
   await page.setViewportSize({ width: 375, height: 812 });
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true);
-  await canonicalPanel.screenshot({ path: "/tmp/v3-schedule-canonical-phone.png" });
+  if (process.env.V3_BROWSER_CAPTURE_SCREENSHOTS !== "0") {
+    await canonicalPanel.screenshot({ path: "/tmp/v3-schedule-canonical-phone.png" });
+  }
   await page.setViewportSize({ width: 1440, height: 1000 });
 
   await page.reload();
@@ -405,10 +410,14 @@ test("React schedule confirms commands, exact retry, conflicts, import review, a
   await page.getByText(/Server schedule loaded · America\/Chicago/).waitFor();
   await expect(page.getByRole("article", { name: "Planned run 1", exact: true }).getByLabel(/^Notes for /)).toHaveValue("Synthetic note");
 
-  await page.screenshot({ path: "/tmp/v3-schedule-desktop.png", fullPage: true });
+  if (process.env.V3_BROWSER_CAPTURE_SCREENSHOTS !== "0") {
+    await page.screenshot({ path: "/tmp/v3-schedule-desktop.png", fullPage: true });
+  }
   await page.setViewportSize({ width: 375, height: 812 });
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true);
-  await page.screenshot({ path: "/tmp/v3-schedule-phone.png", fullPage: true });
+  if (process.env.V3_BROWSER_CAPTURE_SCREENSHOTS !== "0") {
+    await page.screenshot({ path: "/tmp/v3-schedule-phone.png", fullPage: true });
+  }
   assert.deepEqual(errors, []);
   await context.close();
 });
