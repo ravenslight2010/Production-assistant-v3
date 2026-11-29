@@ -807,7 +807,7 @@ fi
   GRANT EXECUTE ON FUNCTION v3.create_staff_account(uuid, text, text, text, text, text) TO v3_api_test;
   GRANT EXECUTE ON FUNCTION v3.update_staff_account(uuid, uuid, boolean, text, bigint, text, text) TO v3_api_test;
   GRANT EXECUTE ON FUNCTION v3.create_staff_invitation(uuid, text, text, text, text) TO v3_api_test;
-  GRANT EXECUTE ON FUNCTION v3.list_staff_invitations(uuid, integer) TO v3_api_test;
+  GRANT EXECUTE ON FUNCTION v3.list_staff_invitations(uuid) TO v3_api_test;
   GRANT EXECUTE ON FUNCTION v3.revoke_staff_invitation(uuid, uuid, bigint, text, text) TO v3_api_test;
   GRANT EXECUTE ON FUNCTION v3.accept_staff_invitation(text, text, text, text, text) TO v3_api_test;
   GRANT EXECUTE ON FUNCTION v3.request_password_reset(text, text, text) TO v3_api_test;
