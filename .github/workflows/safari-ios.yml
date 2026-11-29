@@ -25,4 +25,4 @@ jobs:
       - name: Build
         run: pnpm build
       - name: Safari viewport tests
-        run: BROWSER=webkit BROWSER_ENGINE=webkit pnpm exec node --test --test-concurrency=1 e2e/*.test.mjs
+        run: BROWSER=webkit BROWSER_ENGINE=webkit pnpm test:browser
