@@ -768,6 +768,13 @@ fi
 # Slice 2-3 migrations and transaction tests are both safe to re-run.
 "${PSQL[@]}" -f "$ROOT/db/0026-qc-run-verification.sql" >/dev/null
 "${PSQL[@]}" -f "$ROOT/db/0032-qc-advisory-references.sql" >/dev/null
+# Schedule QA + reorder: catalog allergen/die exposure + display reorder command.
+# Safe to re-run (idempotent function replace).
+"${PSQL[@]}" -f "$ROOT/db/0033-schedule-qa-and-reorder.sql" >/dev/null
+"${PSQL[@]}" -c "
+  GRANT EXECUTE ON FUNCTION v3.apply_production_schedule_command(uuid, uuid, date, text, text, bigint, jsonb) TO v3_api_test;
+  GRANT EXECUTE ON FUNCTION v3.list_schedule_run_templates(uuid) TO v3_api_test;
+" >/dev/null
 "${PSQL[@]}" -c "
   GRANT EXECUTE ON FUNCTION v3.list_active_runs(uuid, integer) TO v3_api_test;
   GRANT EXECUTE ON FUNCTION v3.run_list_version(uuid) TO v3_api_test;
@@ -935,6 +942,7 @@ fi
 "${PSQL[@]}" -f "$ROOT/db/0032-qc-advisory-references.test.sql"
 "${PSQL[@]}" -f "$ROOT/db/0026-qc-run-verification.test.sql"
 "${PSQL[@]}" -f "$ROOT/db/0032-qc-advisory-references.test.sql"
+"${PSQL[@]}" -f "$ROOT/db/0033-schedule-qa-and-reorder.test.sql" >/dev/null
 ACCOUNT_FUNCTION_PRIVILEGES="$("${PSQL[@]}" -c "
   SET ROLE v3_api_test;
   SELECT has_function_privilege(current_user,

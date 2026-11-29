@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   applyScheduleCommand,
+  ScheduleValidationError,
   calculateScheduleTimeline,
   centralDate,
   emptySchedule,
@@ -127,4 +128,44 @@ test("date-scoped commands preserve unrelated runs and unassign removed-run brea
   const merged = applyScheduleCommand(removed, { type: "merge-import", runs: [product] });
   assert.deepEqual(merged.runs.map((run) => run.id), [second.id, product.id]);
   assert.deepEqual(applyScheduleCommand(merged, { type: "merge-import", runs: [product] }).runs, merged.runs);
+});
+
+test("reorder commands place listed runs first and keep unlisted runs in relative order", () => {
+  const ids = ["88000000-0000-4000-8000-000000000101"];
+  const runA = { ...product, id: "88000000-0000-4000-8000-000000000101" };
+  const runB = { ...product, id: "88000000-0000-4000-8000-000000000102" };
+  const runC = { ...product, id: "88000000-0000-4000-8000-000000000103" };
+  const runD = { ...product, id: "88000000-0000-4000-8000-000000000104" };
+  const schedule = normalizeSchedule({
+    ...emptySchedule("2026-07-01"),
+    runs: [runA, runB, runC, runD],
+    breaks: [
+      { slot: 1, enabled: true, runId: runB.id },
+      { slot: 2, enabled: false, runId: null },
+      { slot: 3, enabled: false, runId: null },
+    ],
+    updatedAt: null,
+  });
+
+  // Suggested order from the QA panel lists all run ids.
+  const full = applyScheduleCommand(schedule, { type: "reorder", order: [runD.id, runC.id, runB.id, runA.id] });
+  assert.deepEqual(full.runs.map((run) => run.id), [runD.id, runC.id, runB.id, runA.id]);
+  assert.equal(full.breaks[0].runId, runB.id, "breaks are untouched by reorder");
+
+  // Partial order: listed runs lead; unlisted runs keep relative order after.
+  const partial = applyScheduleCommand(schedule, { type: "reorder", order: [runC.id] });
+  assert.deepEqual(partial.runs.map((run) => run.id), [runC.id, runA.id, runB.id, runD.id]);
+
+  // Idempotent when the current order is already suggested.
+  const again = applyScheduleCommand(full, { type: "reorder", order: [runD.id, runC.id, runB.id, runA.id] });
+  assert.deepEqual(again.runs.map((run) => run.id), [runD.id, runC.id, runB.id, runA.id]);
+
+  // Validation: unknown ids, duplicates, non-string entries, and oversized lists are rejected.
+  assert.throws(() => applyScheduleCommand(schedule, { type: "reorder", order: [runC.id, "88000000-0000-4000-8000-000000000199"] }), ScheduleValidationError);
+  assert.throws(() => applyScheduleCommand(schedule, { type: "reorder", order: [runC.id, runC.id] }), ScheduleValidationError);
+  assert.throws(() => applyScheduleCommand(schedule, { type: "reorder", order: [runC.id, 42] }), ScheduleValidationError);
+  assert.throws(() => applyScheduleCommand(schedule, {
+    type: "reorder",
+    order: [runA.id, runB.id, runC.id, runD.id, "88000000-0000-4000-8000-000000000105"],
+  }), ScheduleValidationError);
 });

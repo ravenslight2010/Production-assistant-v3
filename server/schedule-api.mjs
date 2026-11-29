@@ -156,6 +156,19 @@ function normalizeCommand(command, schedule) {
       }
       clean = { type: "move", runId: command.runId.toLowerCase(), toIndex: command.toIndex };
       break;
+    case "reorder": {
+      exactKeys(command, ["type", "order"]);
+      if (!Array.isArray(command.order) || command.order.length > 100
+          || command.order.some((id) => typeof id !== "string" || !UUID.test(id))) {
+        throw new ScheduleApiError(400, "Choose a valid run order.");
+      }
+      const order = command.order.map((id) => id.toLowerCase());
+      if (new Set(order).size !== order.length) {
+        throw new ScheduleApiError(400, "Choose a valid run order.");
+      }
+      clean = { type: "reorder", order };
+      break;
+    }
     case "swap":
       exactKeys(command, ["type", "firstRunId", "secondRunId"]);
       if (typeof command.firstRunId !== "string" || !UUID.test(command.firstRunId)

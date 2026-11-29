@@ -285,6 +285,57 @@ test("schedule commands are revision-fenced and exact retries do not duplicate r
   assert.deepEqual(conflict.schedule.runs.map((run) => run.id), [RUN_A, RUN_B]);
 });
 
+test("schedule reorder commands reorder listed runs and keep unlisted runs in place", async (t) => {
+  const { baseUrl } = await withApi(t);
+  for (const [index, id] of [RUN_A, RUN_B, RUN_C].entries()) {
+    const response = await send(baseUrl, "/api/v3/schedules/commands", {
+      method: "POST",
+      body: {
+        requestId: `00000000-0000-4000-8000-00000000002${index}`,
+        date: "2026-11-19",
+        expectedRevision: index,
+        command: { type: "add", run: { ...RUN, id } },
+      },
+    });
+    assert.equal(response.status, 200);
+  }
+
+  const reordered = await send(baseUrl, "/api/v3/schedules/commands", {
+    method: "POST",
+    body: {
+      requestId: "00000000-0000-4000-8000-000000000029",
+      date: "2026-11-19",
+      expectedRevision: 3,
+      command: { type: "reorder", order: [RUN_C, RUN_A] },
+    },
+  });
+  assert.equal(reordered.status, 200);
+  assert.deepEqual((await reordered.json()).schedule.runs.map((run) => run.id), [RUN_C, RUN_A, RUN_B]);
+
+  const duplicate = await send(baseUrl, "/api/v3/schedules/commands", {
+    method: "POST",
+    body: {
+      requestId: "00000000-0000-4000-8000-00000000002a",
+      date: "2026-11-19",
+      expectedRevision: 4,
+      command: { type: "reorder", order: [RUN_A, RUN_A] },
+    },
+  });
+  assert.equal(duplicate.status, 400);
+  assert.match((await duplicate.json()).error, /valid run order/i);
+
+  const unknown = await send(baseUrl, "/api/v3/schedules/commands", {
+    method: "POST",
+    body: {
+      requestId: "00000000-0000-4000-8000-00000000002b",
+      date: "2026-11-19",
+      expectedRevision: 4,
+      command: { type: "reorder", order: ["00000000-0000-4000-8000-000000000099"] },
+    },
+  });
+  assert.equal(unknown.status, 400);
+});
+
 test("schedule workbook preview is manager-only, CSRF-protected, and never applies data", async (t) => {
   const workbook = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(workbook, XLSX.utils.aoa_to_sheet([

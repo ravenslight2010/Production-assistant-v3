@@ -8239,6 +8239,10 @@ components:
               type: number
             freezerTime:
               type: number
+            allergen:
+              type: [string, "null"]
+            dieType:
+              type: [string, "null"]
     ScheduleCatalog:
       type: object
       required: [products, templates, productionStartTime, timeZone]
@@ -8425,6 +8429,18 @@ components:
                   type: integer
                   minimum: 0
                   maximum: 99
+            - type: object
+              additionalProperties: false
+              required: [type, order]
+              properties:
+                type:
+                  const: reorder
+                order:
+                  type: array
+                  maxItems: 100
+                  items:
+                    type: string
+                    format: uuid
             - type: object
               additionalProperties: false
               required: [type, firstRunId, secondRunId]

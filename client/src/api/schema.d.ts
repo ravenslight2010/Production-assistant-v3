@@ -3960,6 +3960,8 @@ export interface components {
                 cycleSpeed?: number;
                 speedAdjustment?: number;
                 freezerTime?: number;
+                allergen?: string | null;
+                dieType?: string | null;
             };
         };
         ScheduleCatalog: {
@@ -4044,6 +4046,10 @@ export interface components {
                 /** Format: uuid */
                 runId: string;
                 toIndex: number;
+            } | {
+                /** @constant */
+                type: "reorder";
+                order: string[];
             } | {
                 /** @constant */
                 type: "swap";
