@@ -1,150 +1,37 @@
 name: Test
 
 on:
-  push:
-    branches: [main]
   pull_request:
     branches: [main]
+  workflow_call:
+    inputs:
+      revision:
+        required: true
+        type: string
+      base:
+        required: false
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+  pull-requests: read
 
 jobs:
-  checks:
-    name: Unit, API, and database tests
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-
-      - uses: actions/setup-node@v7
-        with:
-          node-version: '24.22.3'
-
-      - uses: pnpm/action-setup@v6
-
-      - name: Install
-        run: pnpm install --frozen-lockfile
-
-      - name: Check server syntax
-        run: pnpm check:server
-
-      - name: Check API generated
-        run: pnpm check:api-generated
-
-      - name: Typecheck
-        run: pnpm typecheck
-
-      - name: Unit tests
-        run: pnpm test
-
-      - name: No AI check
-        run: pnpm check:no-ai
-
-      - name: Research check
-        run: pnpm check:research
-
-      - name: Install database browser runtimes
-        run: pnpm exec playwright install --with-deps chromium webkit
-
-      - name: Build for database browser journeys
-        run: pnpm build
-
-      - name: Database tests
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y postgresql postgresql-contrib
-          INITDB_PATH=$(find /usr/lib/postgresql -name initdb -print -quit)
-          PG_BIN=$(dirname "$INITDB_PATH")
-          if [ -z "$PG_BIN" ] || [ ! -x "$PG_BIN/initdb" ]; then
-            echo "initdb not found"
-            find /usr -name initdb 2>/dev/null || true
-            exit 1
-          fi
-          export PATH="$PG_BIN:$PATH"
-          which initdb
-          pnpm test:db
-
-  browser-tests:
-    name: Browser tests (${{ matrix.browser }})
-    runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        browser: [chromium, webkit, firefox]
-    steps:
-      - uses: actions/checkout@v7
-
-      - uses: actions/setup-node@v7
-        with:
-          node-version: '24.22.3'
-
-      - uses: pnpm/action-setup@v6
-
-      - name: Install
-        run: pnpm install --frozen-lockfile
-
-      - name: Install ${{ matrix.browser }}
-        run: pnpm exec playwright install --with-deps ${{ matrix.browser }}
-
-      - name: Build for browser tests
-        run: pnpm build
-
-      - name: Browser tests
-        env:
-          BROWSER: ${{ matrix.browser }}
-          BROWSER_ENGINE: ${{ matrix.browser }}
-        run: pnpm test:browser
-
-      - name: Upload QC visual failure artifacts
-        if: failure() && matrix.browser == 'chromium'
-        uses: actions/upload-artifact@v7
-        with:
-          name: qc-visual-failure-${{ github.sha }}
-          path: test-results/qc-visual/
-          if-no-files-found: ignore
-          retention-days: 1
-
-      - name: Upload accessibility failure artifacts
-        if: failure()
-        uses: actions/upload-artifact@v7
-        with:
-          name: accessibility-failure-${{ matrix.browser }}-${{ github.sha }}
-          path: test-results/accessibility/
-          if-no-files-found: ignore
-          retention-days: 7
-
-  security-audit:
-    name: Production dependency audit
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-
-      - uses: actions/setup-node@v7
-        with:
-          node-version: '24.22.3'
-
-      - uses: pnpm/action-setup@v6
-
-      - name: Install
-        run: pnpm install --frozen-lockfile
-
-      - name: Audit production dependencies
-        run: pnpm audit:prod:ci
-
+  public:
+    uses: ./.github/workflows/readiness-public.yml
+    with:
+      revision: ${{ inputs.revision || github.sha }}
+      base: ${{ inputs.base || github.event.pull_request.base.sha || '' }}
   test:
     name: test
     if: always()
-    needs: [checks, browser-tests, security-audit]
+    needs: [public]
     runs-on: ubuntu-latest
     steps:
       - name: Preserve stable required test check
         env:
-          CHECKS_RESULT: ${{ needs.checks.result }}
-          BROWSER_RESULT: ${{ needs.browser-tests.result }}
-          AUDIT_RESULT: ${{ needs.security-audit.result }}
+          RESULT: ${{ needs.public.result }}
         run: |
-          printf 'Unit/API/database tests: %s\n' "$CHECKS_RESULT"
-          printf 'Browser-engine suite: %s\n' "$BROWSER_RESULT"
-          printf 'Production dependency audit: %s\n' "$AUDIT_RESULT"
-          if [ "$CHECKS_RESULT" != success ] || [ "$BROWSER_RESULT" != success ] || [ "$AUDIT_RESULT" != success ]; then
-            echo "At least one required CI job did not succeed."
-            exit 1
-          fi
-
+          printf 'Public readiness checks: %s\n' "$RESULT"
+          test "$RESULT" = success

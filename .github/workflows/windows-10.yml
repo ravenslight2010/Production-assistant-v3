@@ -1,10 +1,7 @@
-name: Windows 10
+name: Hosted Windows legacy manual check
 
 on:
-  push:
-    branches: [main]
-  pull_request:
-    branches: [main]
+  workflow_dispatch:
 
 jobs:
   test:

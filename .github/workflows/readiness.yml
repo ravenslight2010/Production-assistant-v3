@@ -1,0 +1,175 @@
+name: Full main readiness
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      revision:
+        description: Exact candidate commit SHA; empty uses the selected workflow ref
+        required: false
+        type: string
+
+# No shared main concurrency group: every main commit retains its own full run.
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  revision:
+    name: Resolve immutable candidate
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      commit: ${{ steps.resolve.outputs.commit }}
+      base: ${{ steps.resolve.outputs.base }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Validate candidate and change base
+        id: resolve
+        shell: bash
+        env:
+          REQUESTED_REVISION: ${{ inputs.revision || github.sha }}
+          PUSH_BASE: ${{ github.event.before }}
+        run: |
+          [[ "$REQUESTED_REVISION" =~ ^[a-f0-9]{40}$ ]] || exit 1
+          git cat-file -e "$REQUESTED_REVISION^{commit}"
+          base="$PUSH_BASE"
+          if [ -z "$base" ]; then base="$(git rev-parse "$REQUESTED_REVISION^1")"; fi
+          [[ "$base" =~ ^[a-f0-9]{40}$ ]] || exit 1
+          git cat-file -e "$base^{commit}"
+          echo "commit=$REQUESTED_REVISION" >> "$GITHUB_OUTPUT"
+          echo "base=$base" >> "$GITHUB_OUTPUT"
+
+  public:
+    needs: [revision]
+    uses: ./.github/workflows/test.yml
+    with:
+      revision: ${{ needs.revision.outputs.commit }}
+      base: ${{ needs.revision.outputs.base }}
+
+  codeql:
+    needs: [revision]
+    uses: ./.github/workflows/codeql.yml
+    with:
+      revision: ${{ needs.revision.outputs.commit }}
+    permissions:
+      contents: read
+      security-events: write
+      packages: read
+      actions: read
+
+  static-security:
+    needs: [revision, codeql]
+    if: always() && needs.revision.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      security-events: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.revision.outputs.commit }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+      - name: Scan source history for secrets
+        id: gitleaks
+        # gitleaks-action v2, resolved and pinned for reproducible policy review.
+        uses: gitleaks/gitleaks-action@ff98106e4c7b2bc287b24eaf42907196329070c7
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITLEAKS_ENABLE_COMMENTS: "false"
+          GITLEAKS_ENABLE_SUMMARY: "false"
+          GITLEAKS_ENABLE_UPLOAD_ARTIFACT: "false"
+      - name: Evaluate findings for this revision
+        if: always()
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          READINESS_CODEQL_RESULT: ${{ needs.codeql.result }}
+          READINESS_SARIF_ID: ${{ needs.codeql.outputs.sarif-id }}
+          READINESS_GITLEAKS_RESULT: ${{ steps.gitleaks.outcome }}
+        run: node scripts/readiness-runner.mjs static-security
+      - name: Retain sanitized security evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: readiness-lane-static-security-${{ github.run_id }}-${{ github.run_attempt }}
+          path: .readiness-evidence/static-security.json
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 90
+
+  private-workbooks:
+    name: Protected workbook qualification
+    needs: [revision]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.revision.outputs.commit }}
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+      # No dependency install, customer data, private logs or app execution here.
+      # The separate controller must approve/isolate the exact candidate.
+      - name: Request signed protected qualification
+        run: node scripts/readiness-runner.mjs private-workbooks
+      - name: Retain only allowlisted signed result
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: readiness-lane-private-workbooks-${{ github.run_id }}-${{ github.run_attempt }}
+          path: .readiness-evidence/private-workbooks.json
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 90
+
+  readiness:
+    name: V3 Production Readiness
+    needs: [revision, public, codeql, static-security, private-workbooks]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.revision.outputs.commit || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+      - name: Download only this attempt's lane evidence
+        uses: actions/download-artifact@v8
+        with:
+          pattern: readiness-lane-*-${{ github.run_id }}-${{ github.run_attempt }}
+          merge-multiple: true
+          path: .readiness-evidence/
+      - name: Verify the complete readiness contract
+        if: always()
+        run: node scripts/readiness-runner.mjs report
+      - name: Retain sanitized revision-bound report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: readiness-report-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            .readiness-evidence/report.json
+            .readiness-evidence/report.md
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 90

@@ -1,0 +1,20 @@
+{
+  "version": "v3-impact/1",
+  "base": "5133ca3744b9de600c7ffd404100e1f81761f84a",
+  "entries": [
+    {
+      "capability": "readiness",
+      "sourceDigest": "f01b5e06bbe280c7c38f4c2377648e559fcf288214fa72b2872c920ef7827b3c",
+      "invariants": ["exact-revision", "fail-closed", "no-private-leak", "coverage-traceability"],
+      "tests": [
+        "scripts/readiness-evidence.test.mjs",
+        "scripts/readiness-coverage.test.mjs",
+        "scripts/readiness-private.test.mjs",
+        "scripts/readiness-runner.test.mjs",
+        "scripts/readiness-workflows.test.mjs"
+      ],
+      "mode": "extended",
+      "explanation": "Added negative evidence and matrix identity checks, independent review and retirement assertions, signed private-receipt leak canaries, command timeout/security tests, and automatic-main workflow contract assertions. Infrastructure and incomplete coverage remain explicit blockers rather than passing evidence."
+    }
+  ]
+}

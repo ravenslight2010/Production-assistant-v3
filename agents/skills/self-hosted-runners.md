@@ -1,49 +1,38 @@
-# Skill: set up and use self-hosted runners
+# Runner evidence and provisioning
 
-Use when the Windows 10 or Windows 11 workflows need a machine, or when a
-self-hosted job is queued and not starting.
+Use when a required runner is unavailable, when interpreting Windows/mobile
+evidence, or when provisioning the protected workbook qualification boundary.
 
-## What these runners do
+## Current public lanes
 
-`windows-10.yml` and `windows-11.yml` run the app and server on a labeled
-self-hosted Windows machine. They are required (blocking) once a runner with
-the matching label is online. If no runner is online, the job stays queued.
+The reusable readiness workflow runs one native hosted `windows-latest` lane
+and records the actual host version. The legacy named Windows workflows are
+manual hosted checks; they do **not** establish Windows 10 or Windows 11
+qualification. Do not add duplicate jobs to imply extra OS coverage.
 
-Android Chrome and Safari iOS workflows run on GitHub-hosted runners and do
-not need self-hosted machines.
+WebKit runs on a hosted macOS worker; phone/iPad viewports remain emulation.
+Chromium phone viewports are not physical Android evidence.
 
-## Install a runner
+## Private qualification is a separate boundary
 
-1. On the Windows machine, open
-   https://github.com/ravenslight2010/Production-assistant-v3/settings/actions/runners
-2. Click **New self-hosted runner**, choose **Windows** / **x64**.
-3. Follow the download and configure steps.
-4. Add the label that matches the machine:
-   - Windows 10 machine: `windows-10`
-   - Windows 11 machine: `windows-11`
-5. Install and start as a service so it survives reboots:
-   ```
-   .\config.cmd --url https://github.com/ravenslight2010/Production-assistant-v3 --token YOUR_TOKEN --labels windows-10 --runasservice
-   ```
-   Use `windows-11` on the other machine.
+Follow [the readiness operator guide](../../docs/readiness.md).
+An ordinary persistent self-hosted Actions runner with customer files mounted
+is not an approved sandbox. The private controller must independently approve
+the candidate and enforce disposable workers, blocked outbound access,
+filesystem isolation, private diagnostics and external cleanup/reaping.
 
-Full notes: [docs/self-hosted-runners.md](../../docs/self-hosted-runners.md).
+No runner/controller was provisioned by the readiness code change. Missing
+infrastructure blocks qualification rather than skipping the required lane.
+Never expose private data to arbitrary PR checkout code.
 
-## Requirements on the machine
+## Future physical or specific-OS qualification
 
-- Node.js matching `.nvmrc`
-- pnpm
-- Git
-- The runner service account can reach `localhost:3000`
+Establish the exact OS/browser/device contract, authorized machine owner,
+disposable test-data boundary and retained evidence first. Only then provision
+a suitable runner under repository-administrator authorization. Existing
+[runner setup notes](../../docs/self-hosted-runners.md) are background guidance,
+not proof that a machine is online or that its jobs ran.
 
-## After the runner is online
-
-Push or open a PR. The matching Windows workflow should leave the queue and
-run. A red Windows job blocks merge the same way a red `Test` job does.
-
-## If a job stays queued
-
-- Confirm the runner service is running on the machine.
-- Confirm the label on the runner matches the workflow (`windows-10` or
-  `windows-11`).
-- Check the runner page in repo settings for offline or busy status.
+Do not change runner labels, use emulation as a substitute, or mark an
+unavailable required OS/device check as passed. Record the actual unavailable
+capability and owner action in the readiness/operational report.

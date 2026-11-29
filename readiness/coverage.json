@@ -1,0 +1,74 @@
+{
+  "version": "v3-coverage/1",
+  "retirements": [],
+  "groups": {
+    "agents/scripts": ["agent-docs.test.mjs", "smoke.test.mjs"],
+    "core": [
+      "combined-setup-review.test.mjs", "cutover-transform.test.mjs", "die-defaults.test.mjs",
+      "fill-missing-scan-service.test.mjs", "fill-missing.test.mjs", "import-csv.test.mjs",
+      "mix-batch-scaling.test.mjs", "mix-planning.test.mjs", "mix-service.test.mjs",
+      "private-source-corpus.test.mjs", "qc-service.test.mjs", "run-command-service.test.mjs",
+      "run-lifecycle.test.mjs", "run-operations-service.test.mjs", "run-outcome-service.test.mjs",
+      "run-service.test.mjs", "run-to-time-service.test.mjs", "run-to-time.test.mjs",
+      "schedule-planning.test.mjs", "schedule-qa.test.mjs", "schedule-workbook-import.test.mjs",
+      "setup-catalog-csv.test.mjs", "setup-master-records.test.mjs", "source-workbook-corpus.test.mjs",
+      "source-workbook-import.test.mjs", "station-autotrack-engine.test.mjs",
+      "station-autotrack-schedule.test.mjs", "station-auto-track-worker.test.mjs",
+      "station-command-service.test.mjs", "station-line-phases.test.mjs", "station-live-calc.test.mjs",
+      "station-operational-projection.test.mjs", "station-operational-read.test.mjs",
+      "station-operational-view.test.mjs", "station-run-estimate.test.mjs", "station-stock.test.mjs",
+      "station-workflows.test.mjs", "substitution-service.test.mjs", "workbook-capacity-import.test.mjs"
+    ],
+    "db": [
+      "0001-run-control.test.sql", "0002-staff-auth.test.sql", "0003-production-stations.test.sql",
+      "0003-station-worker-pause.test.sql", "0003-worker-leases.test.sql", "0004-import-inventory.test.sql",
+      "0005-dough-capacity-sources.test.sql", "0006-run-inventory-linkage.test.sql",
+      "0007-approved-setup-catalogs.test.sql", "0007-staff-role-equivalents.test.sql",
+      "0008-production-rule-enforcement.test.sql", "0008-reviewed-die-defaults.test.sql",
+      "0009-production-schedules.test.sql", "0010-inventory-lots.test.sql",
+      "0011-cycle-counts-freezer-pull.test.sql", "0012-freezer-surplus.test.sql",
+      "0013-warehouse-operations.test.sql", "0014-setup-catalog-editors.test.sql",
+      "0015-setup-management.test.sql", "0016-planning-readiness-run-to-time.test.sql",
+      "0017-run-operations.test.sql", "0018-temporary-substitutions.test.sql",
+      "0019-operational-mix-plan.test.sql", "0020-account-lifecycle.test.sql",
+      "0021-source-workbook-parser-v2.test.sql", "0022-combined-setup-review.test.sql",
+      "0023-schedule-import-history.test.sql", "0024-qc-evidence-foundation.test.sql",
+      "0025-active-runs-and-auto-track-debounce.test.sql", "0026-qc-run-verification.test.sql",
+      "0027-api-runtime-function-grants.test.sql", "0028-run-line-timing-command.test.sql",
+      "0029-fill-missing-learned-values.test.sql", "0030-run-outcome-command.test.sql",
+      "0031-recurring-import-staging.test.sql", "0032-qc-advisory-references.test.sql",
+      "0033-schedule-qa-and-reorder.test.sql", "cutover-transfer-rehearsal.test.sql"
+    ],
+    "e2e": [
+      "accounts.browser.test.mjs", "inventory.browser.test.mjs", "mix-plan.browser.test.mjs",
+      "qc-accessibility.browser.test.mjs", "qc.browser.test.mjs", "qc-visual.browser.test.mjs",
+      "schedule.browser.test.mjs", "service-worker-migration.browser.test.mjs",
+      "setup-catalog.browser.test.mjs", "station-sync.browser.test.mjs", "substitutions.browser.test.mjs"
+    ],
+    "scripts": [
+      "audit-prod-ci.test.mjs", "browser-ci-failure-name.test.mjs", "browser-failure-evidence.test.mjs",
+      "summarize-browser-ci.test.mjs", "readiness-evidence.test.mjs", "readiness-coverage.test.mjs",
+      "readiness-runner.test.mjs", "readiness-private.test.mjs", "readiness-workflows.test.mjs"
+    ],
+    "server": [
+      "account-api.test.mjs", "account-service.test.mjs", "api.test.mjs", "auth-adapter.test.mjs",
+      "auth-api.test.mjs", "deployment-guard.test.mjs", "fill-missing-values-api.test.mjs",
+      "http-postgres.browser.integration.mjs", "http-postgres.importers.integration.mjs",
+      "http-postgres.integration.mjs", "http-postgres.operational.integration.mjs",
+      "http-postgres.qc-browser.integration.mjs", "inventory-api.test.mjs", "main.test.mjs",
+      "mix-api.test.mjs", "qc-api.test.mjs", "run-api.test.mjs", "schedule-api.test.mjs",
+      "start-script.test.mjs", "worker-main.test.mjs"
+    ],
+    "web": ["operational-cadence.test.mjs", "runs-list-cadence.test.mjs", "service-worker.test.mjs", "write-gate.test.mjs"]
+  },
+  "capabilities": [
+    {"id":"imports","owner":"import-maintainer","sources":["core/*import*","core/*setup*","core/private-source*","core/workbook*","core/combined*","core/cutover*"],"groups":["core","db","server","e2e"],"invariants":["native-units","review-before-apply","exact-links-only","private-fidelity"],"lanes":["public","database","chromium","private-workbooks"],"state":"partial"},
+    {"id":"run-domain","owner":"domain-maintainer","sources":["core/**"],"groups":["core","db","server"],"invariants":["revision-fencing","idempotency","run-snapshots","station-timing"],"lanes":["public","database"],"state":"covered"},
+    {"id":"api-auth","owner":"api-maintainer","sources":["server/**","api/**"],"groups":["server","db","e2e"],"invariants":["session-csrf","role-isolation","exact-bodies","persisted-reload"],"lanes":["public","database","static-security"],"state":"partial"},
+    {"id":"database","owner":"database-maintainer","sources":["db/**"],"groups":["db","server"],"invariants":["fresh-and-repeat","execute-only-role","supported-upgrade","atomic-commands"],"lanes":["database"],"state":"partial"},
+    {"id":"client","owner":"client-maintainer","sources":["client/**","e2e/**"],"groups":["e2e","web"],"invariants":["explicit-save","accessible-keyboard","offline-read-only","reconnect","responsive-layout"],"lanes":["chromium","firefox","webkit","windows"],"state":"partial"},
+    {"id":"web-logic","owner":"client-maintainer","sources":["web/**"],"groups":["web","e2e"],"invariants":["write-gating","polling-cadence","service-worker-lifecycle"],"lanes":["public","chromium"],"state":"partial"},
+    {"id":"readiness","owner":"release-maintainer","sources":["scripts/**","readiness/**",".github/**","package.json","pnpm-lock.yaml",".npmrc",".nvmrc",".gitignore"],"groups":["scripts"],"invariants":["exact-revision","fail-closed","no-private-leak","coverage-traceability"],"lanes":["contract","coverage","static-security"],"state":"partial"},
+    {"id":"agent-tooling","owner":"agent-maintainer","sources":["agents/scripts/**"],"groups":["agents/scripts"],"invariants":["valid-links","no-credentials","safe-smoke-protocol"],"lanes":["contract","public"],"state":"covered"}
+  ]
+}

@@ -10,5 +10,6 @@ dist/
 playwright-report/
 test-results/
 coverage/
+.readiness-evidence/
 *.tsbuildinfo
 attached_assets/

@@ -1,0 +1,154 @@
+name: Reusable readiness checks
+
+on:
+  workflow_call:
+    inputs:
+      revision:
+        required: true
+        type: string
+      base:
+        required: false
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  lanes:
+    name: ${{ matrix.lane }}
+    strategy:
+      fail-fast: false
+      matrix:
+        lane: [contract, public, database, chromium, firefox, webkit, dependencies, coverage]
+    runs-on: ${{ matrix.lane == 'webkit' && 'macos-latest' || 'ubuntu-latest' }}
+    timeout-minutes: 40
+    env:
+      V3_SKIP_PRIVATE_SOURCE_CORPUS: "true"
+      READINESS_PR_HEAD: ${{ github.event.pull_request.head.sha }}
+      READINESS_PR_MERGE: ${{ github.event.pull_request.merge_commit_sha }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.revision }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - name: Resolve exact change base
+        shell: bash
+        env:
+          REQUESTED_BASE: ${{ inputs.base }}
+        run: |
+          base="$REQUESTED_BASE"
+          if [ -z "$base" ]; then base="$(git rev-parse HEAD^1)"; fi
+          [[ "$base" =~ ^[a-f0-9]{40}$ ]] || exit 1
+          git cat-file -e "$base^{commit}"
+          echo "READINESS_BASE=$base" >> "$GITHUB_ENV"
+      - name: Install locked dependencies
+        id: install
+        run: pnpm install --frozen-lockfile
+      - name: Install browser engines
+        id: browsers
+        if: contains(fromJSON('["database","chromium","firefox","webkit"]'), matrix.lane)
+        shell: bash
+        env:
+          LANE: ${{ matrix.lane }}
+        run: |
+          if [ "$LANE" = database ]; then
+            pnpm exec playwright install --with-deps chromium webkit
+          else
+            pnpm exec playwright install --with-deps "$LANE"
+          fi
+      - name: Install disposable PostgreSQL runtime
+        id: database
+        if: matrix.lane == 'database'
+        shell: bash
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y postgresql postgresql-contrib
+          initdb_path="$(find /usr/lib/postgresql -name initdb -print -quit)"
+          test -n "$initdb_path" && test -x "$initdb_path"
+          dirname "$initdb_path" >> "$GITHUB_PATH"
+      - name: Execute readiness lane and retain result
+        if: always()
+        env:
+          LANE: ${{ matrix.lane }}
+          GITHUB_TOKEN: ${{ matrix.lane == 'coverage' && secrets.GITHUB_TOKEN || '' }}
+          READINESS_PREPARED: ${{ steps.install.outcome == 'success' && steps.browsers.outcome != 'failure' && steps.browsers.outcome != 'cancelled' && steps.database.outcome != 'failure' && steps.database.outcome != 'cancelled' }}
+        run: node scripts/readiness-runner.mjs "$LANE"
+      - name: Retain exact-run lane evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: readiness-lane-${{ matrix.lane }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: .readiness-evidence/${{ matrix.lane }}.json
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 90
+      - name: Retain synthetic browser failure diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: readiness-failure-${{ matrix.lane }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            test-results/accessibility/
+            test-results/qc-visual/
+            test-results/browser-failure/
+          if-no-files-found: ignore
+          retention-days: 14
+
+  windows:
+    name: Native hosted Windows
+    runs-on: windows-latest
+    timeout-minutes: 35
+    env:
+      V3_SKIP_PRIVATE_SOURCE_CORPUS: "true"
+      READINESS_PR_HEAD: ${{ github.event.pull_request.head.sha }}
+      READINESS_PR_MERGE: ${{ github.event.pull_request.merge_commit_sha }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.revision }}
+          persist-credentials: false
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+      - name: Record actual host version
+        run: node -e "console.log(require('node:os').version())"
+      - name: Install locked dependencies
+        id: install
+        run: pnpm install --frozen-lockfile
+      - name: Install Chromium
+        id: browser
+        run: pnpm exec playwright install chromium
+      - name: Execute Windows lane
+        if: always()
+        env:
+          READINESS_PREPARED: ${{ steps.install.outcome == 'success' && steps.browser.outcome == 'success' }}
+        run: node scripts/readiness-runner.mjs windows
+      - name: Retain Windows evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: readiness-lane-windows-${{ github.run_id }}-${{ github.run_attempt }}
+          path: .readiness-evidence/windows.json
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 90
+      - name: Retain synthetic Windows failure diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: readiness-failure-windows-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            test-results/accessibility/
+            test-results/qc-visual/
+            test-results/browser-failure/
+          if-no-files-found: ignore
+          retention-days: 14

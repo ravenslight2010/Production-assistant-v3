@@ -1,3 +1,10 @@
+# Readiness maintenance
+
+Workbook-format and importer changes must follow
+[Maintain V3 readiness](readiness-maintenance.md). Public synthetic fixtures do
+not replace required protected source-workbook qualification; do not upload
+private failures or regenerate goldens from the candidate.
+
 ---
 name: v3-importer-transfer
 description: Use for V3 workbook import changes, importer bug investigations, or when carrying a V1 import behavior forward. Read the V3 source-pinned importer guide and test map, then keep current V3 decisions authoritative.
