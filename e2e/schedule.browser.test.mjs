@@ -352,7 +352,8 @@ test("React schedule confirms commands, exact retry, conflicts, import review, a
   await expectKeyboardReachable(page, stageButton, "schedule import staging action");
   await expectNoSeriousAccessibilityViolations(page, "schedule import review desktop");
   await page.setViewportSize({ width: 375, height: 812 });
-  await expectKeyboardReachable(page, stageButton, "schedule import phone staging action");
+  // Native Firefox date inputs consume multiple Tab presses at the same DOM element.
+  await expectKeyboardReachable(page, stageButton, "schedule import phone staging action", 80);
   await expectNoSeriousAccessibilityViolations(page, "schedule import review phone");
   await page.setViewportSize({ width: 1440, height: 1000 });
   api.loseNextImportResponse();

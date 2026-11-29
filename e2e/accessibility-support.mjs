@@ -10,7 +10,9 @@ async function retainFailure(page, state, evidence) {
   await writeFile(new URL(`${name}.json`, directory), JSON.stringify({
     state, engine, viewport: page.viewportSize(), ...evidence,
   }, null, 2));
-  await page.screenshot({ path: new URL(`${name}.png`, directory).pathname, fullPage: true });
+  if (process.env.V3_BROWSER_CAPTURE_SCREENSHOTS !== "0") {
+    await page.screenshot({ path: new URL(`${name}.png`, directory).pathname, fullPage: true });
+  }
 }
 
 const REGIONAL_RULES = [
