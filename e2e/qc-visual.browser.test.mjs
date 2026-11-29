@@ -254,6 +254,9 @@ async function captureQc(t, { name, workspace, viewport }) {
   assert.ok(await page.evaluate(() => document.fonts.check('16px "QC Visual Inter"')), "Visual fixture font must load");
   const actual = await page.screenshot({ fullPage: true, animations: "disabled" });
   await compareSnapshot(name, actual);
+  // Chromium can leave Node's test promise pending when browser cleanup
+  // implicitly disposes the context. Close it explicitly after capture.
+  await context.close();
 }
 
 const skip = CHROMIUM_ONLY ? false : "QC image baselines are Chromium-specific; WebKit and Firefox retain behavioral coverage";
