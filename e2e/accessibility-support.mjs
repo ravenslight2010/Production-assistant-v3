@@ -85,8 +85,12 @@ export async function expectKeyboardReachable(page, target, state, maxTabStops =
     if (previous === null) document.body.removeAttribute("tabindex");
     else document.body.setAttribute("tabindex", previous);
   });
+  const engine = process.env.BROWSER ?? process.env.BROWSER_ENGINE ?? "chromium";
+  // Safari's default keyboard mode skips buttons and links unless full access
+  // is requested with Option+Tab; Playwright spells that modifier "Alt".
+  const tabKey = engine === "webkit" && process.platform === "darwin" ? "Alt+Tab" : "Tab";
   for (let index = 0; index < maxTabStops; index += 1) {
-    await page.keyboard.press("Tab");
+    await page.keyboard.press(tabKey);
     focusTrail.push(await page.evaluate(() => {
       const active = document.activeElement;
       return `${active?.tagName}:${active?.getAttribute("id") ?? active?.getAttribute("aria-label") ?? active?.closest("label")?.textContent?.trim().slice(0, 60) ?? active?.textContent?.trim().slice(0, 60)}`;

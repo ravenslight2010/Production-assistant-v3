@@ -714,6 +714,7 @@ test("applying a workbook revision preserves a saved setup row omitted from its 
     mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
     buffer: Buffer.from("synthetic workbook revision omitting saved setup"),
   });
+  await expect(page.getByRole("button", { name: "Preview workbook", exact: true })).toBeEnabled();
   await page.getByRole("button", { name: "Preview workbook", exact: true }).click();
   await page.getByText(/Deterministic preview loaded\. Nothing has been staged or applied/).waitFor();
   const sourceRecord = page.getByRole("article", { name: "Source record 1", exact: true });
