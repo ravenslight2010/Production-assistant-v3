@@ -55,6 +55,7 @@ async function main() {
   const suffix = randomUUID().replaceAll("-", "").slice(0, 8).toUpperCase();
   const runLabel = `QC Browser PostgreSQL ${suffix}`;
   const targetKey = `browser-qc-${suffix.toLowerCase()}`;
+  const referenceSubject = `Browser shipper ${suffix}`;
   const retryLot = `LOT-${suffix}-RETRY`;
   const operatorUsername = `QcOperator${suffix}`;
   const operatorPassword = "v3-qc-browser-operator-password";
@@ -64,7 +65,9 @@ async function main() {
   const errors = [];
   const writes = [];
   const lotRequests = [];
+  const labelRequests = [];
   let loseLotResponse = false;
+  let loseLabelResponse = false;
   let offline = false;
   let serverInstance;
   let browser;
@@ -100,6 +103,18 @@ async function main() {
         const committed = await route.fetch();
         assert.equal(committed.status(), 201, await committed.text());
         await route.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ error: "Synthetic QC browser response loss after the PostgreSQL commit." }) });
+        return;
+      }
+      await route.continue();
+    });
+    await context.route("**/api/v3/qc/label-checks", async (route) => {
+      const body = route.request().postDataJSON();
+      labelRequests.push(body);
+      if (loseLabelResponse) {
+        loseLabelResponse = false;
+        const committed = await route.fetch();
+        assert.equal(committed.status(), 201, await committed.text());
+        await route.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ error: "Synthetic literal-check response loss after the PostgreSQL commit." }) });
         return;
       }
       await route.continue();
@@ -203,6 +218,128 @@ async function main() {
     assert.equal(Number(currentTarget.rows[0].minimum), 420);
     assert.equal(Number(currentTarget.rows[0].maximum), 530);
 
+    await page.getByRole("tab", { name: /^References \(\d+\)$/ }).click();
+    await page.getByRole("button", { name: "New reference", exact: true }).click();
+    let referenceEditor = page.locator('form[aria-label="QC reference editor"]');
+    await referenceEditor.getByLabel("Subject", { exact: true }).fill(`  ${referenceSubject}  `);
+    await referenceEditor.getByRole("textbox", { name: "Exact reference text", exact: true }).fill("  Cafe\u0301 KEEP  FROZEN  ");
+    const publishReferenceResponsePromise = page.waitForResponse((response) =>
+      new URL(response.url()).pathname === "/api/v3/qc/references" && response.request().method() === "POST");
+    await referenceEditor.getByRole("button", { name: "Publish reference", exact: true }).click();
+    const publishReferenceResponse = await publishReferenceResponsePromise;
+    assert.equal(publishReferenceResponse.status(), 200, await publishReferenceResponse.text());
+    const publishedReference = (await publishReferenceResponse.json()).reference;
+    assert.equal(publishedReference.subject, referenceSubject);
+    assert.equal(publishedReference.text, "Café KEEP  FROZEN");
+    await page.getByRole("status").filter({ hasText: `Reference ${referenceSubject} saved at revision 1; status active.` }).waitFor();
+
+    await page.getByRole("tab", { name: "Advisory checks", exact: true }).click();
+    let advisoryForm = page.locator('form[aria-label="QC advisory label and date-code check"]');
+    await advisoryForm.getByRole("combobox", { name: "Subject", exact: true }).fill(referenceSubject);
+    await advisoryForm.getByRole("textbox", { name: "Observed text", exact: true }).fill("  Cafe\u0301 KEEP  FROZEN  ");
+    await advisoryForm.getByRole("button", { name: "Record literal check", exact: true }).click();
+    await page.getByRole("status").filter({ hasText: "Shipper label check recorded with outcome pass." }).waitFor();
+    await page.getByText("Literal match only; not a shipping or regulatory decision.", { exact: true }).waitFor();
+    const automaticLiteral = await adminPool.query(
+      "SELECT details FROM v3.qc_records WHERE run_id = $1 AND kind = 'label-check' AND details->>'observedText' = $2",
+      [createdRun.id, "Café KEEP  FROZEN"],
+    );
+    assert.equal(automaticLiteral.rowCount, 1);
+    assert.equal(automaticLiteral.rows[0].details.referenceId, null);
+    assert.equal(automaticLiteral.rows[0].details.reference.referenceId, publishedReference.referenceId);
+    assert.equal(automaticLiteral.rows[0].details.reference.revision, 1);
+
+    await advisoryForm.getByRole("combobox", { name: "Reference selection", exact: true }).selectOption(publishedReference.referenceId);
+    assert.equal(await advisoryForm.getByRole("spinbutton", { name: "Expected reference revision (optional)", exact: true }).inputValue(), "1");
+    await advisoryForm.getByRole("textbox", { name: "Observed text", exact: true }).fill("café KEEP  FROZEN");
+    loseLabelResponse = true;
+    await advisoryForm.getByRole("button", { name: "Record literal check", exact: true }).click();
+    await page.getByRole("alert").filter({ hasText: "Synthetic literal-check response loss after the PostgreSQL commit." }).waitFor();
+    await page.reload();
+    await page.getByRole("heading", { name: "Quality control", exact: true }).waitFor();
+    await selectQcRun(page, createdRun.id, runLabel);
+    await page.getByRole("tab", { name: "Advisory checks", exact: true }).click();
+    await page.getByRole("button", { name: "Retry same request", exact: true }).click();
+    await page.getByRole("status").filter({ hasText: "Previous request confirmed by exact retry. Shipper label check recorded with outcome fail." }).waitFor();
+    assert.equal(labelRequests.length, 3);
+    const retriedLabelRequests = labelRequests.slice(-2);
+    assert.equal(retriedLabelRequests[0].requestId, retriedLabelRequests[1].requestId);
+    assert.deepEqual(retriedLabelRequests[0], retriedLabelRequests[1]);
+    const retriedLiteral = await adminPool.query(
+      "SELECT record_id, details FROM v3.qc_records WHERE run_id = $1 AND kind = 'label-check' AND details->>'observedText' = $2",
+      [createdRun.id, "café KEEP  FROZEN"],
+    );
+    assert.equal(retriedLiteral.rowCount, 1, "real response loss and exact retry must persist one label check");
+    assert.equal(retriedLiteral.rows[0].details.reference.revision, 1);
+
+    await secondPage.reload();
+    await secondPage.getByRole("heading", { name: "Quality control", exact: true }).waitFor();
+    await selectQcRun(secondPage, createdRun.id, runLabel);
+    await secondPage.getByRole("tab", { name: /^References \(\d+\)$/ }).click();
+    await page.getByRole("tab", { name: /^References \(\d+\)$/ }).click();
+    await page.getByRole("button", { name: `Revise exact text for ${referenceSubject}`, exact: true }).click();
+    referenceEditor = page.locator('form[aria-label="QC reference editor"]');
+    await referenceEditor.getByRole("textbox", { name: "Exact reference text", exact: true }).fill("STALE BROWSER TEXT");
+    await secondPage.getByRole("button", { name: `Revise exact text for ${referenceSubject}`, exact: true }).click();
+    const secondReferenceEditor = secondPage.locator('form[aria-label="QC reference editor"]');
+    await secondReferenceEditor.getByRole("textbox", { name: "Exact reference text", exact: true }).fill("Café KEEP REFRIGERATED");
+    await secondReferenceEditor.getByRole("button", { name: "Publish new revision", exact: true }).click();
+    await secondPage.getByRole("status").filter({ hasText: `Reference ${referenceSubject} saved at revision 2; status active.` }).waitFor();
+    await referenceEditor.getByRole("button", { name: "Publish new revision", exact: true }).click();
+    const referenceConflict = page.getByRole("alert").filter({ hasText: "Reference changed before this save" });
+    await referenceConflict.waitFor();
+    assert.match(await referenceConflict.innerText(), /Canonical revision 2/);
+    assert.match(await referenceConflict.innerText(), /Café KEEP REFRIGERATED/);
+    assert.match(await referenceConflict.innerText(), /Your unapplied text: STALE BROWSER TEXT/);
+    await referenceConflict.getByRole("button", { name: "Load canonical revision for review", exact: true }).click();
+    assert.equal(await referenceEditor.getByRole("textbox", { name: "Exact reference text", exact: true }).inputValue(), "Café KEEP REFRIGERATED");
+    await referenceEditor.getByRole("button", { name: "Cancel", exact: true }).click();
+    const browserReferenceCard = page.locator("article").filter({ hasText: publishedReference.referenceId });
+    await browserReferenceCard.getByText("Immutable version history (2)", { exact: true }).click();
+    assert.equal(await browserReferenceCard.getByText("Café KEEP  FROZEN", { exact: true }).count(), 1, "the immutable first version remains visible");
+    const historicalLiteral = await adminPool.query(
+      "SELECT details FROM v3.qc_records WHERE run_id = $1 AND kind = 'label-check' AND details->>'observedText' = $2",
+      [createdRun.id, "Café KEEP  FROZEN"],
+    );
+    assert.equal(historicalLiteral.rows[0].details.reference.revision, 1);
+    assert.equal(historicalLiteral.rows[0].details.reference.text, "Café KEEP  FROZEN");
+
+    await page.getByRole("tab", { name: "Advisory checks", exact: true }).click();
+    advisoryForm = page.locator('form[aria-label="QC advisory label and date-code check"]');
+    await advisoryForm.getByRole("combobox", { name: "Subject", exact: true }).fill("Unreferenced browser carton");
+    await advisoryForm.getByRole("textbox", { name: "Observed text", exact: true }).fill("KEEP FROZEN");
+    await advisoryForm.getByRole("button", { name: "Record literal check", exact: true }).click();
+    await page.getByRole("status").filter({ hasText: "No matching active reference exists" }).waitFor();
+    await page.getByText("No matching active reference exists", { exact: true }).last().waitFor();
+    await advisoryForm.getByRole("combobox", { name: "Check kind", exact: true }).selectOption("date-code-check");
+    await advisoryForm.getByRole("combobox", { name: "Subject", exact: true }).fill("Browser date code");
+    await advisoryForm.getByRole("textbox", { name: "Observed text", exact: true }).fill("02 JUN 2032");
+    await advisoryForm.getByRole("button", { name: "Record literal check", exact: true }).click();
+    await page.getByRole("status").filter({ hasText: "Date-code check recorded with outcome not evaluated: No matching active reference exists." }).waitFor();
+
+    await page.getByRole("tab", { name: /^References \(\d+\)$/ }).click();
+    await browserReferenceCard.getByRole("button", { name: "Withdraw", exact: true }).click();
+    await page.getByRole("status").filter({ hasText: `Reference ${referenceSubject} saved at revision 3; status withdrawn.` }).waitFor();
+    await page.getByRole("tab", { name: "Advisory checks", exact: true }).click();
+    advisoryForm = page.locator('form[aria-label="QC advisory label and date-code check"]');
+    await advisoryForm.getByRole("combobox", { name: "Check kind", exact: true }).selectOption("label-check");
+    await advisoryForm.getByRole("combobox", { name: "Subject", exact: true }).fill(referenceSubject);
+    await advisoryForm.getByRole("textbox", { name: "Observed text", exact: true }).fill("Café KEEP REFRIGERATED");
+    await advisoryForm.getByRole("button", { name: "Record literal check", exact: true }).click();
+    await page.getByRole("status").filter({ hasText: "The matching reference is withdrawn" }).waitFor();
+    await page.getByRole("tab", { name: /^References \(\d+\)$/ }).click();
+    await browserReferenceCard.getByRole("button", { name: "Reactivate", exact: true }).click();
+    await page.getByRole("status").filter({ hasText: `Reference ${referenceSubject} saved at revision 4; status active.` }).waitFor();
+    await browserReferenceCard.getByText("Immutable version history (4)", { exact: true }).click();
+    const browserReferenceVersions = await adminPool.query(
+      "SELECT revision, status, exact_text FROM v3.qc_reference_versions WHERE reference_id = $1 ORDER BY revision",
+      [publishedReference.referenceId],
+    );
+    assert.deepEqual(browserReferenceVersions.rows.map((row) => [Number(row.revision), row.status, row.exact_text]), [
+      [1, "active", "Café KEEP  FROZEN"], [2, "active", "Café KEEP REFRIGERATED"],
+      [3, "withdrawn", "Café KEEP REFRIGERATED"], [4, "active", "Café KEEP REFRIGERATED"],
+    ]);
+
     await page.getByRole("button", { name: "Staff", exact: true }).click();
     await page.getByLabel("Username", { exact: true }).fill(reviewerUsername);
     await page.getByLabel("Initial password", { exact: true }).fill(reviewerPassword);
@@ -302,8 +439,9 @@ async function main() {
     assert.equal(signOffs.rows[0].details.highWaterMark, signedHighWaterMark);
     const finalRecords = await adminPool.query("SELECT kind FROM v3.qc_records WHERE run_id = $1 ORDER BY sequence", [createdRun.id]);
     assert.deepEqual(finalRecords.rows.map((row) => row.kind), [
-      "lot", "weight-check", "weight-check", "brix-check", "component-check",
-      "allergen-review", "cleaning", "cleaning-verification", "sign-off", "lot",
+      "lot", "weight-check", "weight-check", "brix-check",
+      "label-check", "label-check", "label-check", "date-code-check", "label-check",
+      "component-check", "allergen-review", "cleaning", "cleaning-verification", "sign-off", "lot",
     ]);
     const runStateAfterSignOff = await adminPool.query("SELECT status, revision FROM v3.runs WHERE id = $1", [createdRun.id]);
     const runEventsAfterSignOff = await adminPool.query("SELECT count(*)::integer AS count FROM v3.run_events WHERE run_id = $1", [createdRun.id]);
@@ -329,6 +467,12 @@ async function main() {
     await page.getByText(/Offline read-only view. Showing QC values confirmed/).waitFor();
     await page.getByRole("tab", { name: "Weight", exact: true }).click();
     assert.equal(await page.getByRole("button", { name: "Record weight check", exact: true }).isDisabled(), true);
+    await page.getByRole("tab", { name: "Advisory checks", exact: true }).click();
+    assert.equal(await page.getByRole("button", { name: "Record literal check", exact: true }).isDisabled(), true);
+    await page.getByRole("tab", { name: /^References \(\d+\)$/ }).click();
+    assert.equal(await page.getByRole("button", { name: "New reference", exact: true }).isDisabled(), true);
+    assert.equal(await page.getByRole("button", { name: `Revise exact text for ${referenceSubject}`, exact: true }).isDisabled(), true);
+    assert.equal(await browserReferenceCard.getByRole("button", { name: "Withdraw", exact: true }).isDisabled(), true);
     await page.getByRole("tab", { name: /^Targets/ }).click();
     assert.equal(await page.getByRole("button", { name: "New target", exact: true }).isDisabled(), true);
     assert.equal(await page.getByRole("button", { name: `Edit target ${targetKey}`, exact: true }).isDisabled(), true);
@@ -337,18 +481,21 @@ async function main() {
     offline = false;
     await page.getByText("Connected", { exact: true }).first().waitFor();
 
-    for (const viewport of [{ width: 390, height: 844 }, { width: 768, height: 1024 }, { width: 1440, height: 1000 }]) {
-      await page.setViewportSize(viewport);
-      const layout = await page.evaluate(() => ({
-        fits: document.documentElement.scrollWidth <= window.innerWidth + 1,
-        documentWidth: document.documentElement.scrollWidth,
-        offenders: [...document.querySelectorAll("body *")].flatMap((element) => {
-          const rect = element.getBoundingClientRect();
-          if (rect.width === 0 || (rect.right <= window.innerWidth + 1 && rect.left >= -1)) return [];
-          return [{ tag: element.tagName, id: element.id, class: typeof element.className === "string" ? element.className.slice(0, 160) : "", left: Math.round(rect.left), right: Math.round(rect.right), width: Math.round(rect.width) }];
-        }).slice(0, 12),
-      }));
-      assert.ok(layout.fits, `QC must not overflow at ${viewport.width}px: ${JSON.stringify(layout)}`);
+    for (const section of ["references", "advisory"]) {
+      await page.getByRole("tab", { name: section === "references" ? /^References \(\d+\)$/ : "Advisory checks", exact: section !== "references" }).click();
+      for (const viewport of [{ width: 390, height: 844 }, { width: 768, height: 1024 }, { width: 1440, height: 1000 }]) {
+        await page.setViewportSize(viewport);
+        const layout = await page.evaluate(() => ({
+          fits: document.documentElement.scrollWidth <= window.innerWidth + 1,
+          documentWidth: document.documentElement.scrollWidth,
+          offenders: [...document.querySelectorAll("body *")].flatMap((element) => {
+            const rect = element.getBoundingClientRect();
+            if (rect.width === 0 || (rect.right <= window.innerWidth + 1 && rect.left >= -1)) return [];
+            return [{ tag: element.tagName, id: element.id, class: typeof element.className === "string" ? element.className.slice(0, 160) : "", left: Math.round(rect.left), right: Math.round(rect.right), width: Math.round(rect.width) }];
+          }).slice(0, 12),
+        }));
+        assert.ok(layout.fits, `QC ${section} must not overflow at ${viewport.width}px: ${JSON.stringify(layout)}`);
+      }
     }
 
     await page.getByRole("button", { name: "Staff", exact: true }).click();
@@ -372,7 +519,7 @@ async function main() {
     await operatorContext.close();
 
     assert.deepEqual(errors, [], "the real QC browser journey must have no unexpected browser or server errors");
-    console.log("V3 authenticated Chromium/PostgreSQL QC journey passed: run context; revision-fenced target creation; post-commit response-loss exact retry with one persisted lot; pre-run/30-minute weight and Brix evidence; reload and two-session canonical readback; stale-target review with immutable snapshots; effective-component, allergen/staging, and cleaning evidence; denied self-verification and independent manager verification; exact sign-off with later-evidence 409 and no duplicate sign-off; run-state invariance; offline write lockout for every QC control; operator denial without QC reads; desktop/phone/tablet overflow checks.");
+    console.log("V3 authenticated Chromium/PostgreSQL QC journey passed: run context; revision-fenced target creation; post-commit response-loss exact retry with one persisted lot; pre-run/30-minute weight and Brix evidence; reload and two-session canonical readback; stale-target review with immutable snapshots; NFC-normalized reference publication; automatic and explicit literal checks; post-commit literal response-loss retry with one persisted record; canonical stale-reference review; immutable literal/reference history; missing and withdrawn non-evaluation; reference withdrawal/reactivation; effective-component, allergen/staging, and cleaning evidence; denied self-verification and independent manager verification; exact sign-off with later-evidence 409 and no duplicate sign-off; run-state invariance; offline write lockout for every QC control; operator denial without QC reads; desktop/phone/tablet overflow checks for targets, references, and advisory checks.");
     await secondPage.close();
   } finally {
     if (browser) await browser.close();

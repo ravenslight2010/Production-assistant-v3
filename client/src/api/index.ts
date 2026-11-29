@@ -75,6 +75,16 @@ export type QcCleaningRequest = components["schemas"]["QcCleaningRequest"];
 export type QcCleaningVerificationRequest = components["schemas"]["QcCleaningVerificationRequest"];
 export type QcSignOffRequest = components["schemas"]["QcSignOffRequest"];
 export type QcTargetSaveRequest = components["schemas"]["QcTargetSaveRequest"];
+export type QcReference = components["schemas"]["QcReference"];
+export type QcReferenceVersion = components["schemas"]["QcReferenceVersion"];
+export type QcReferences = components["schemas"]["QcReferences"];
+export type QcReferencePublishRequest = components["schemas"]["QcReferencePublishRequest"];
+export type QcReferenceStatusRequest = components["schemas"]["QcReferenceStatusRequest"];
+export type QcLabelCheckRequest = components["schemas"]["QcLabelCheckRequest"];
+export type QcDateCodeCheckRequest = components["schemas"]["QcDateCodeCheckRequest"];
+export type QcReferenceMutationOutcome =
+  | (components["schemas"]["QcReferenceMutationAccepted"] & { conflict: false })
+  | (components["schemas"]["QcReferenceMutationConflict"] & { conflict: true });
 export type QcRecordResult = components["schemas"]["QcRecordResult"];
 export type QcSignOffConflict = components["schemas"]["QcSignOffConflict"];
 export type QcSignOffOutcome =
@@ -260,6 +270,77 @@ function isQcSignOff(value: unknown): boolean {
     && isQcHighWaterMark(value.highWaterMark) && isTimestamp(value.signedAt));
 }
 
+function isNormalizedQcLiteral(value: unknown, maximum: number): value is string {
+  return typeof value === "string" && value.length > 0 && value.length <= maximum
+    && !/[\u0000-\u001f\u007f]/u.test(value) && value === value.normalize("NFC").trim();
+}
+
+export function isQcReferenceVersion(value: unknown): value is QcReferenceVersion {
+  return object(value) && sameKeys(value, ["referenceId", "kind", "subject", "text", "revision", "status", "updatedBy", "updatedAt"])
+    && UUID.test(String(value.referenceId)) && ["label", "date-code"].includes(String(value.kind))
+    && isNormalizedQcLiteral(value.subject, 160) && isNormalizedQcLiteral(value.text, 1000)
+    && Number.isSafeInteger(value.revision) && Number(value.revision) >= 1
+    && ["active", "withdrawn"].includes(String(value.status))
+    && UUID.test(String(value.updatedBy)) && isTimestamp(value.updatedAt);
+}
+
+export function isQcReference(value: unknown): value is QcReference {
+  if (!object(value) || !sameKeys(value, ["referenceId", "kind", "subject", "text", "revision", "status",
+    "updatedBy", "updatedAt", "createdBy", "createdAt", "versions"])
+    || !UUID.test(String(value.createdBy)) || !isTimestamp(value.createdAt)
+    || !isTimestamp(value.updatedAt) || String(value.createdAt) > String(value.updatedAt)
+    || !Array.isArray(value.versions) || value.versions.length < 1 || !value.versions.every(isQcReferenceVersion)) return false;
+  const current = Object.fromEntries(["referenceId", "kind", "subject", "text", "revision", "status", "updatedBy", "updatedAt"]
+    .map((key) => [key, value[key]]));
+  if (!isQcReferenceVersion(current)) return false;
+  const versions = value.versions as QcReferenceVersion[];
+  return versions.every((version, index) => version.referenceId === value.referenceId
+      && version.kind === value.kind && version.subject === value.subject
+      && (index === 0 || version.revision < versions[index - 1]!.revision))
+    && Object.entries(current).every(([key, currentValue]) => versions[0]![key as keyof QcReferenceVersion] === currentValue);
+}
+
+function isQcReferences(value: unknown): value is QcReferences {
+  return object(value) && sameKeys(value, ["references", "nextCursor"])
+    && Array.isArray(value.references) && value.references.length <= 50 && value.references.every(isQcReference)
+    && (value.nextCursor === null || (typeof value.nextCursor === "string"
+      && /^[A-Za-z0-9_-]+\.[0-9a-f-]{36}$/iu.test(value.nextCursor)));
+}
+
+function validQcLiteralEvaluation(record: Record<string, unknown>, details: Record<string, unknown>): boolean {
+  if (!sameKeys(details, ["subject", "observedText", "referenceId", "expectedReferenceRevision", "notes",
+    "comparison", "reference", "outcome", "notEvaluatedReason"])
+    || details.comparison !== "literal-nfc-trim" || !isNormalizedQcLiteral(details.subject, 160)
+    || !isNormalizedQcLiteral(details.observedText, 1000) || typeof details.notes !== "string"
+    || details.notes !== details.notes.trim() || details.notes.length > 1000
+    || !(details.referenceId === null || UUID.test(String(details.referenceId)))
+    || !(details.expectedReferenceRevision === null || (Number.isSafeInteger(details.expectedReferenceRevision)
+      && Number(details.expectedReferenceRevision) >= 1))
+    || !(details.reference === null || isQcReferenceVersion(details.reference))) return false;
+  const expectedKind = record.kind === "label-check" ? "label" : "date-code";
+  let outcome: "pass" | "fail" | "not-evaluated";
+  let reason: string | null = null;
+  if (details.reference === null) {
+    outcome = "not-evaluated";
+    if (!["missing", "ambiguous", "withdrawn"].includes(String(details.notEvaluatedReason))) return false;
+    reason = String(details.notEvaluatedReason);
+  } else {
+    const reference = details.reference;
+    if (details.referenceId !== null && reference.referenceId !== details.referenceId) return false;
+    if (reference.kind !== expectedKind || reference.subject !== details.subject) {
+      outcome = "not-evaluated"; reason = "inapplicable";
+    } else if (reference.status === "withdrawn") {
+      outcome = "not-evaluated"; reason = "withdrawn";
+    } else if (details.expectedReferenceRevision !== null
+      && reference.revision !== details.expectedReferenceRevision) {
+      outcome = "not-evaluated"; reason = "stale";
+    } else {
+      outcome = reference.text === details.observedText ? "pass" : "fail";
+    }
+  }
+  return details.outcome === outcome && details.notEvaluatedReason === reason;
+}
+
 function isQcRecord(value: unknown): value is QcRunRecord {
   if (!object(value) || !UUID.test(String(value.recordId)) || !/^[1-9][0-9]*$/u.test(String(value.sequence))
     || !UUID.test(String(value.runId)) || !UUID.test(String(value.actorId))
@@ -298,6 +379,9 @@ function isQcRecord(value: unknown): value is QcRunRecord {
   }
   if (value.kind === "sign-off") {
     return value.relatedRecordId === null && sameKeys(details, ["highWaterMark"]) && isQcHighWaterMark(details.highWaterMark);
+  }
+  if (value.kind === "label-check" || value.kind === "date-code-check") {
+    return value.relatedRecordId === null && validQcLiteralEvaluation(value, details);
   }
   if (value.relatedRecordId !== null || !["weight-check", "brix-check"].includes(String(value.kind))
     || typeof details.value !== "string" || typeof details.unit !== "string"
@@ -364,6 +448,65 @@ export async function getQcTargets(): Promise<QcTarget[]> {
     throw new ApiError("The QC targets were incomplete. Refresh and retry.", 502);
   }
   return result.targets;
+}
+
+export async function getQcReferences(cursor: string | null = null): Promise<QcReferences> {
+  const result: unknown = await unwrap(await client.GET("/api/v3/qc/references", {
+    params: { query: { cursor: cursor ?? undefined } },
+  }));
+  if (!isQcReferences(result)) throw new ApiError("The QC references were incomplete. Refresh and retry.", 502);
+  return result;
+}
+
+function confirmQcReferenceMutation(value: unknown, referenceId: string, expectedRevision: number,
+  status?: "active" | "withdrawn"): QcReferenceMutationOutcome {
+  if (!object(value) || typeof value.replayed !== "boolean"
+    || !isQcReferences({ references: value.references, nextCursor: value.nextCursor })) {
+    throw new ApiError("The server did not confirm the QC reference. Retry the same request.", 502);
+  }
+  if (value.outcome === "conflict") {
+    if (value.replayed !== false || !sameKeys(value, ["outcome", "replayed", "references", "nextCursor"])) {
+      throw new ApiError("The server did not confirm the QC reference conflict. Refresh and review it.", 502);
+    }
+    return { ...(value as unknown as components["schemas"]["QcReferenceMutationConflict"]), conflict: true };
+  }
+  if (value.outcome !== "accepted" || !sameKeys(value, ["outcome", "replayed", "reference", "references", "nextCursor"])
+    || !isQcReference(value.reference) || value.reference.referenceId !== referenceId.toLowerCase()
+    || value.reference.revision !== expectedRevision + 1 || (status !== undefined && value.reference.status !== status)) {
+    throw new ApiError("The server did not confirm the QC reference. Retry the same request.", 502);
+  }
+  return { ...(value as unknown as components["schemas"]["QcReferenceMutationAccepted"]), conflict: false };
+}
+
+export async function publishQcReference(request: QcReferencePublishRequest): Promise<QcReferenceMutationOutcome> {
+  const result = await client.POST("/api/v3/qc/references", {
+    params: { header: mutationHeaders() }, body: request,
+  });
+  const value: unknown = result.response.status === 409 ? result.error : await unwrap(result);
+  return confirmQcReferenceMutation(value, request.referenceId, request.expectedRevision);
+}
+
+export async function setQcReferenceStatus(referenceId: string,
+  request: QcReferenceStatusRequest): Promise<QcReferenceMutationOutcome> {
+  const result = await client.POST("/api/v3/qc/references/{referenceId}/status", {
+    params: { path: { referenceId }, header: mutationHeaders() }, body: request,
+  });
+  const value: unknown = result.response.status === 409 ? result.error : await unwrap(result);
+  return confirmQcReferenceMutation(value, referenceId, request.expectedRevision, request.status);
+}
+
+export async function recordQcLabelCheck(request: QcLabelCheckRequest): Promise<QcRecordResult> {
+  const result = await unwrap(await client.POST("/api/v3/qc/label-checks", {
+    params: { header: mutationHeaders() }, body: request,
+  }));
+  return confirmQcRecord(result, request.runId, "label-check");
+}
+
+export async function recordQcDateCodeCheck(request: QcDateCodeCheckRequest): Promise<QcRecordResult> {
+  const result = await unwrap(await client.POST("/api/v3/qc/date-code-checks", {
+    params: { header: mutationHeaders() }, body: request,
+  }));
+  return confirmQcRecord(result, request.runId, "date-code-check");
 }
 
 export async function recordQcLot(request: QcLotRequest): Promise<QcRecordResult> {

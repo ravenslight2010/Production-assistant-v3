@@ -20,7 +20,7 @@
     "check:api-generated": "pnpm run generate:api && git diff --exit-code -- client/src/api/schema.d.ts",
     "typecheck": "tsc -p client/tsconfig.json --noEmit",
     "build": "pnpm run generate:api && pnpm run typecheck && vite build --config client/vite.config.ts && pnpm run check:server",
-    "check:server": "for file in server/*.mjs web/*.js; do node --check \"$file\" || exit; done",
+    "check:server": "node scripts/check-server.mjs",
     "test": "node --test core/*.test.mjs server/*.test.mjs web/*.test.mjs agents/scripts/*.test.mjs scripts/audit-prod-ci.test.mjs",
     "test:private-corpus": "V3_REQUIRE_PRIVATE_SOURCE_CORPUS=true node --test core/*.test.mjs server/*.test.mjs web/*.test.mjs agents/scripts/*.test.mjs scripts/audit-prod-ci.test.mjs",
     "corpus:manifest": "node scripts/private-corpus-manifest.mjs",

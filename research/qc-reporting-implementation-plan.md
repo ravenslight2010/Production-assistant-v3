@@ -1,8 +1,8 @@
 # V3 QC, incidents, and reporting implementation plan
 
-Status: Slice 1 implemented and verified in the isolated development environment on 2026-11-25; Slices 2–7 remain the approved implementation plan. No production deployment or production database operation is authorized by this document.
+Status: Slices 1–3 are implemented and verified; Slice 3 includes QC-2/QC-3 approval on 2026-11-29 for manager-authored versioned references and literal-only comparisons. Slices 4–7 remain the approved implementation plan. No production deployment or production database operation is authorized by this document.
 
-Baseline: `main` at `c5cb4839903db1c5d644cb901f34200396ea6500`, with reviewed migrations through `0023` and the deterministic importer complete for the current approved corpus.
+Reconciled baseline for Slice 3: `main` at `d7a2c953b4d1cab76b964ef2801489f5dd7f7df9`, with reviewed migrations through `0031` and the deterministic importer complete for the current approved corpus.
 
 ## 1. Objective and completion boundary
 
@@ -210,7 +210,7 @@ Prove effective-component resolution before/after substitution, unknown states, 
 
 **Depends on:** Slice 1.
 **Owner gates:** QC-2 and QC-3 before activating evaluated comparisons; QC-4 remains unchanged.
-**Migration:** `0027-qc-advisory-references.sql` plus `.test.sql` (provisional; inventory `main` first).
+**Migration:** `0032-qc-advisory-references.sql` plus `.test.sql`; `0027`–`0031` were occupied on current `main` during final reconciliation.
 
 ### Observable outcome
 

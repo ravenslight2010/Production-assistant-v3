@@ -1252,6 +1252,218 @@ async function main() {
     assert.equal(acceptedQcTarget.target.revision, 3);
     assert.equal(conflictedQcTarget.targets.find((target) => target.targetKey === "integration-dough-weight").revision, 3);
 
+    const qcRunBeforeAdvisory = await adminPool.query("SELECT status, revision FROM v3.runs WHERE id = $1", [qcRunId]);
+    const qcRunEventsBeforeAdvisory = await adminPool.query("SELECT count(*)::integer AS count FROM v3.run_events WHERE run_id = $1", [qcRunId]);
+    const qcInventoryBeforeAdvisory = await adminPool.query("SELECT count(*)::integer AS count FROM v3.inventory_movements");
+    const qcReferenceId = "77000000-0000-4000-8000-000000000301";
+    const qcDuplicateReferenceId = "77000000-0000-4000-8000-000000000302";
+    const qcDateReferenceId = "77000000-0000-4000-8000-000000000303";
+    const qcReferenceRequest = {
+      requestId: "73000000-0000-4000-8000-000000000250",
+      referenceId: qcReferenceId,
+      expectedRevision: 0,
+      details: { kind: "label", subject: "  Outer shipper  ", text: "  Cafe\u0301 KEEP  FROZEN  " },
+    };
+    const publishedQcReference = await managerPost("/api/v3/qc/references", qcReferenceRequest);
+    assert.equal(publishedQcReference.status, 200, `publish reference: ${await publishedQcReference.clone().text()}`);
+    const publishedQcReferenceBody = await jsonResponse(publishedQcReference);
+    assert.equal(publishedQcReferenceBody.reference.revision, 1);
+    assert.equal(publishedQcReferenceBody.reference.subject, "Outer shipper");
+    assert.equal(publishedQcReferenceBody.reference.text, "Café KEEP  FROZEN");
+    assert.equal(publishedQcReferenceBody.reference.versions.length, 1);
+    const qcReferenceReplay = await managerPost("/api/v3/qc/references", qcReferenceRequest);
+    assert.equal(qcReferenceReplay.status, 200);
+    assert.equal((await jsonResponse(qcReferenceReplay)).replayed, true);
+    const qcReferenceHashConflict = await managerPost("/api/v3/qc/references", {
+      ...qcReferenceRequest,
+      details: { ...qcReferenceRequest.details, text: "DIFFERENT" },
+    });
+    assert.equal(qcReferenceHashConflict.status, 409, "a reference request ID cannot be reused with different exact text");
+    const qcReferenceList = await fetch(`${baseUrl}/api/v3/qc/references?kind=label&status=active&query=Outer%20shipper`, {
+      headers: { Cookie: manager.cookieHeader, Accept: "application/json" },
+    });
+    assert.equal(qcReferenceList.status, 200);
+    const qcReferenceListBody = await jsonResponse(qcReferenceList);
+    assert.equal(qcReferenceListBody.references.length, 1);
+    assert.equal(qcReferenceListBody.nextCursor, null);
+
+    const qcLiteralCommand = (suffix, details) => ({
+      requestId: `73000000-0000-4000-8000-000000000${suffix}`,
+      runId: qcRunId,
+      details: {
+        referenceId: null, expectedReferenceRevision: null, notes: "  Synthetic literal evidence  ", ...details,
+      },
+    });
+    const recordQcLiteral = async (path, request, expectedStatus = 201) => {
+      const response = await managerPost(path, request);
+      assert.equal(response.status, expectedStatus, await response.clone().text());
+      return jsonResponse(response);
+    };
+    const missingQcLiteral = await recordQcLiteral("/api/v3/qc/label-checks", qcLiteralCommand("251", {
+      subject: "Unreferenced carton", observedText: "KEEP FROZEN",
+    }));
+    assert.equal(missingQcLiteral.record.details.outcome, "not-evaluated");
+    assert.equal(missingQcLiteral.record.details.notEvaluatedReason, "missing");
+    assert.equal(missingQcLiteral.record.details.reference, null);
+
+    const passingQcLiteralRequest = qcLiteralCommand("252", {
+      subject: "Outer shipper", observedText: "  Cafe\u0301 KEEP  FROZEN  ",
+    });
+    const passingQcLiteralRace = await Promise.all([
+      managerPost("/api/v3/qc/label-checks", passingQcLiteralRequest),
+      managerPost("/api/v3/qc/label-checks", passingQcLiteralRequest),
+    ]);
+    assert.deepEqual(passingQcLiteralRace.map((response) => response.status).sort(), [200, 201]);
+    const passingQcLiteralBodies = await Promise.all(passingQcLiteralRace.map(jsonResponse));
+    assert.equal(passingQcLiteralBodies.filter((body) => body.replayed).length, 1);
+    assert.equal(new Set(passingQcLiteralBodies.map((body) => body.record.recordId)).size, 1);
+    assert.equal(passingQcLiteralBodies[0].record.details.outcome, "pass");
+    assert.equal(passingQcLiteralBodies[0].record.details.observedText, "Café KEEP  FROZEN");
+    assert.equal(passingQcLiteralBodies[0].record.details.reference.revision, 1);
+    assert.equal(passingQcLiteralBodies[0].record.details.reference.text, "Café KEEP  FROZEN");
+    assert.equal(passingQcLiteralBodies[0].record.details.comparison, "literal-nfc-trim");
+    assert.equal(passingQcLiteralBodies[0].record.details.notes, "Synthetic literal evidence");
+
+    const mismatchQcLiteralRequest = qcLiteralCommand("253", {
+      subject: "Outer shipper", observedText: "café KEEP  FROZEN",
+      referenceId: qcReferenceId, expectedReferenceRevision: 1,
+    });
+    const mismatchQcLiteralOptions = {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json", Cookie: manager.cookieHeader, "X-CSRF-Token": manager.csrfToken,
+      },
+      body: JSON.stringify(mismatchQcLiteralRequest),
+    };
+    await loseCommittedResponse(baseUrl, "/api/v3/qc/label-checks", mismatchQcLiteralOptions);
+    const committedQcLiteral = await adminPool.query(
+      `SELECT r.record_id::text AS id FROM v3.qc_records r
+       JOIN v3.qc_audit_events a ON a.record_id = r.record_id
+       WHERE a.request_id = $1 AND r.kind = 'label-check'`,
+      [mismatchQcLiteralRequest.requestId],
+    );
+    assert.equal(committedQcLiteral.rowCount, 1, "the literal check must commit before its response is lost");
+    const mismatchQcLiteralReplay = await recordQcLiteral("/api/v3/qc/label-checks", mismatchQcLiteralRequest, 200);
+    assert.equal(mismatchQcLiteralReplay.replayed, true);
+    assert.equal(mismatchQcLiteralReplay.record.recordId, committedQcLiteral.rows[0].id);
+    assert.equal(mismatchQcLiteralReplay.record.details.outcome, "fail");
+    const mismatchQcLiteralConflict = await managerPost("/api/v3/qc/label-checks", {
+      ...mismatchQcLiteralRequest,
+      details: { ...mismatchQcLiteralRequest.details, observedText: "DIFFERENT" },
+    });
+    assert.equal(mismatchQcLiteralConflict.status, 409, "a literal request ID cannot be reused for different observed text");
+
+    for (const [suffix, observedText] of [["254", "Café KEEP  FROZEN."], ["255", "Café KEEP FROZEN"]]) {
+      const mismatch = await recordQcLiteral("/api/v3/qc/label-checks", qcLiteralCommand(suffix, {
+        subject: "Outer shipper", observedText,
+      }));
+      assert.equal(mismatch.record.details.outcome, "fail", "punctuation and internal spacing remain meaningful");
+    }
+
+    const publishedQcDateReference = await managerPost("/api/v3/qc/references", {
+      requestId: "73000000-0000-4000-8000-000000000256",
+      referenceId: qcDateReferenceId, expectedRevision: 0,
+      details: { kind: "date-code", subject: "Outer shipper", text: "02 JUN 2032" },
+    });
+    assert.equal(publishedQcDateReference.status, 200, await publishedQcDateReference.clone().text());
+    const dateCodeMismatch = await recordQcLiteral("/api/v3/qc/date-code-checks", qcLiteralCommand("257", {
+      subject: "Outer shipper", observedText: "2032-06-02",
+    }));
+    assert.equal(dateCodeMismatch.record.details.outcome, "fail", "date-code text must not be decoded or mapped");
+    assert.equal(dateCodeMismatch.record.details.reference.text, "02 JUN 2032");
+
+    const revisedQcReference = await managerPost("/api/v3/qc/references", {
+      requestId: "73000000-0000-4000-8000-000000000258",
+      referenceId: qcReferenceId, expectedRevision: 1,
+      details: { kind: "label", subject: "Outer shipper", text: "Café KEEP REFRIGERATED" },
+    });
+    assert.equal(revisedQcReference.status, 200, await revisedQcReference.clone().text());
+    const revisedQcReferenceBody = await jsonResponse(revisedQcReference);
+    assert.equal(revisedQcReferenceBody.reference.revision, 2);
+    assert.deepEqual(revisedQcReferenceBody.reference.versions.map((version) => version.revision), [2, 1]);
+    const staleQcReferenceEdit = await managerPost("/api/v3/qc/references", {
+      requestId: "73000000-0000-4000-8000-000000000259",
+      referenceId: qcReferenceId, expectedRevision: 1,
+      details: { kind: "label", subject: "Outer shipper", text: "STALE TEXT" },
+    });
+    assert.equal(staleQcReferenceEdit.status, 409);
+    const staleQcReferenceEditBody = await jsonResponse(staleQcReferenceEdit);
+    assert.equal(staleQcReferenceEditBody.references.find((reference) => reference.referenceId === qcReferenceId).revision, 2);
+    const staleQcLiteral = await recordQcLiteral("/api/v3/qc/label-checks", qcLiteralCommand("260", {
+      subject: "Outer shipper", observedText: "Café KEEP REFRIGERATED", expectedReferenceRevision: 1,
+    }));
+    assert.equal(staleQcLiteral.record.details.outcome, "not-evaluated");
+    assert.equal(staleQcLiteral.record.details.notEvaluatedReason, "stale");
+    assert.equal(staleQcLiteral.record.details.reference.revision, 2);
+
+    const withdrawnQcReference = await managerPost(`/api/v3/qc/references/${qcReferenceId}/status`, {
+      requestId: "73000000-0000-4000-8000-000000000261", expectedRevision: 2, status: "withdrawn",
+    });
+    assert.equal(withdrawnQcReference.status, 200, await withdrawnQcReference.clone().text());
+    assert.equal((await jsonResponse(withdrawnQcReference)).reference.revision, 3);
+    const withdrawnQcLiteral = await recordQcLiteral("/api/v3/qc/label-checks", qcLiteralCommand("262", {
+      subject: "Outer shipper", observedText: "Café KEEP REFRIGERATED",
+    }));
+    assert.equal(withdrawnQcLiteral.record.details.notEvaluatedReason, "withdrawn");
+    assert.equal(withdrawnQcLiteral.record.details.reference, null);
+
+    const reactivatedQcReference = await managerPost(`/api/v3/qc/references/${qcReferenceId}/status`, {
+      requestId: "73000000-0000-4000-8000-000000000263", expectedRevision: 3, status: "active",
+    });
+    assert.equal(reactivatedQcReference.status, 200, await reactivatedQcReference.clone().text());
+    const reactivatedQcReferenceBody = await jsonResponse(reactivatedQcReference);
+    assert.equal(reactivatedQcReferenceBody.reference.revision, 4);
+    assert.deepEqual(reactivatedQcReferenceBody.reference.versions.map((version) => [version.revision, version.status, version.text]), [
+      [4, "active", "Café KEEP REFRIGERATED"],
+      [3, "withdrawn", "Café KEEP REFRIGERATED"],
+      [2, "active", "Café KEEP REFRIGERATED"],
+      [1, "active", "Café KEEP  FROZEN"],
+    ]);
+
+    const duplicateQcReference = await managerPost("/api/v3/qc/references", {
+      requestId: "73000000-0000-4000-8000-000000000264",
+      referenceId: qcDuplicateReferenceId, expectedRevision: 0,
+      details: { kind: "label", subject: "Outer shipper", text: "Café KEEP REFRIGERATED" },
+    });
+    assert.equal(duplicateQcReference.status, 200, await duplicateQcReference.clone().text());
+    const ambiguousQcLiteral = await recordQcLiteral("/api/v3/qc/label-checks", qcLiteralCommand("265", {
+      subject: "Outer shipper", observedText: "Café KEEP REFRIGERATED",
+    }));
+    assert.equal(ambiguousQcLiteral.record.details.outcome, "not-evaluated");
+    assert.equal(ambiguousQcLiteral.record.details.notEvaluatedReason, "ambiguous");
+    assert.equal(ambiguousQcLiteral.record.details.reference, null);
+    const inapplicableQcLiteral = await recordQcLiteral("/api/v3/qc/label-checks", qcLiteralCommand("266", {
+      subject: "Outer shipper", observedText: "02 JUN 2032", referenceId: qcDateReferenceId,
+    }));
+    assert.equal(inapplicableQcLiteral.record.details.notEvaluatedReason, "inapplicable");
+    assert.equal(inapplicableQcLiteral.record.details.reference.referenceId, qcDateReferenceId);
+
+    const advisoryDashboard = await jsonResponse(await fetch(`${baseUrl}/api/v3/qc/runs/${qcRunId}`, {
+      headers: { Cookie: manager.cookieHeader, Accept: "application/json" },
+    }));
+    const historicalPass = advisoryDashboard.records.find((record) => record.recordId === passingQcLiteralBodies[0].record.recordId);
+    assert.equal(historicalPass.details.reference.revision, 1);
+    assert.equal(historicalPass.details.reference.text, "Café KEEP  FROZEN", "later edits must not rewrite the historical literal snapshot");
+    const qcReferencePersistence = await adminPool.query(
+      `SELECT
+        (SELECT count(*)::integer FROM v3.qc_reference_versions WHERE reference_id = $1) AS label_versions,
+        (SELECT count(*)::integer FROM v3.qc_records WHERE kind IN ('reference-published', 'reference-status')
+          AND details->>'referenceId' = ANY($2::text[])) AS reference_records,
+        (SELECT count(*)::integer FROM v3.qc_audit_events a JOIN v3.qc_records r ON r.record_id = a.record_id
+          WHERE r.kind IN ('reference-published', 'reference-status') AND r.details->>'referenceId' = ANY($2::text[])) AS audit_records,
+        (SELECT count(*)::integer FROM v3.qc_outbox_events WHERE payload->>'referenceId' = ANY($2::text[])) AS outbox_records`,
+      [qcReferenceId, [qcReferenceId, qcDuplicateReferenceId, qcDateReferenceId]],
+    );
+    assert.deepEqual(qcReferencePersistence.rows[0], {
+      label_versions: 4, reference_records: 6, audit_records: 6, outbox_records: 6,
+    });
+    const qcRunAfterAdvisory = await adminPool.query("SELECT status, revision FROM v3.runs WHERE id = $1", [qcRunId]);
+    const qcRunEventsAfterAdvisory = await adminPool.query("SELECT count(*)::integer AS count FROM v3.run_events WHERE run_id = $1", [qcRunId]);
+    const qcInventoryAfterAdvisory = await adminPool.query("SELECT count(*)::integer AS count FROM v3.inventory_movements");
+    assert.deepEqual(qcRunAfterAdvisory.rows, qcRunBeforeAdvisory.rows, "advisory checks must not change run status or revision");
+    assert.deepEqual(qcRunEventsAfterAdvisory.rows, qcRunEventsBeforeAdvisory.rows, "advisory checks must not append run events");
+    assert.deepEqual(qcInventoryAfterAdvisory.rows, qcInventoryBeforeAdvisory.rows, "advisory checks must not change inventory");
+
     const operatorQcRead = await fetch(`${baseUrl}/api/v3/qc/runs/${qcRunId}`, {
       headers: { Cookie: operator.cookieHeader, Accept: "application/json" },
     });
@@ -1262,6 +1474,15 @@ async function main() {
     assert.equal((await sessionPost(operator, "/api/v3/qc/targets", {
       ...qcTargetRequest, requestId: "73000000-0000-4000-8000-000000000248",
     })).status, 403);
+    assert.equal((await sessionPost(operator, "/api/v3/qc/references", {
+      ...qcReferenceRequest, requestId: "73000000-0000-4000-8000-000000000249",
+    })).status, 403);
+    assert.equal((await sessionPost(operator, "/api/v3/qc/label-checks", qcLiteralCommand("24a", {
+      subject: "Outer shipper", observedText: "Café KEEP REFRIGERATED",
+    }))).status, 403);
+    assert.equal((await sessionPost(operator, "/api/v3/qc/date-code-checks", qcLiteralCommand("24b", {
+      subject: "Outer shipper", observedText: "02 JUN 2032",
+    }))).status, 403);
 
     const qcPersistence = await adminPool.query(
       `SELECT
@@ -1272,8 +1493,11 @@ async function main() {
           WHERE payload->>'runId' = $1::text OR payload->>'targetKey' = 'integration-dough-weight') AS outbox_records`,
       [qcRunId],
     );
-    assert.deepEqual(qcPersistence.rows[0], { run_records: 3, target_records: 3, outbox_records: 6 });
-    for (const value of ["Synthetic QC response-loss fixture", "INTEGRATION-LOT-A", "DIFFERENT-LOT"]) {
+    assert.deepEqual(qcPersistence.rows[0], { run_records: 13, target_records: 3, outbox_records: 16 });
+    for (const value of [
+      "Synthetic QC response-loss fixture", "INTEGRATION-LOT-A", "DIFFERENT-LOT",
+      "Café KEEP REFRIGERATED", "2032-06-02", "Synthetic literal evidence",
+    ]) {
       assert.equal(JSON.stringify(logs).includes(value), false, "QC operational details must not enter request logs");
     }
 

@@ -1,7 +1,7 @@
 # Browser and hosted CI memory
 
-Current topology verified against `c09a9b4110ee7b6886f551da591ac38bf2473eba`
-on 2026-11-27. Re-read the workflows before relying on this map.
+Current topology verified against `d7a2c953b4d1cab76b964ef2801489f5dd7f7df9`
+on 2026-11-29. Re-read the workflows before relying on this map.
 
 ## Repository-native browser tests
 
@@ -11,8 +11,9 @@ on 2026-11-27. Re-read the workflows before relying on this map.
   first; no live application server or real database is required.
 - Chromium is the default. Set both `BROWSER` and `BROWSER_ENGINE` for WebKit
   or Firefox because older harnesses use the latter.
-- WebKit/Firefox skip only the four Chromium visual comparisons. Behavioral,
-  denial, retry, offline, accessibility, and sync coverage remains applicable.
+- WebKit/Firefox skip only the eight Chromium visual comparisons in the current
+  QC Slice 3 tree. Behavioral, denial, retry, offline, accessibility, and sync
+  coverage remains applicable.
 - Visual failures may write ignored `test-results/qc-visual/` diagnostics; these
   are not reviewed baselines and must not be committed.
 
@@ -28,12 +29,15 @@ Procedure: [Run browser tests](../skills/run-browser-tests.md).
 | `PWA checks` | Built manifest and service-worker presence |
 | `CodeQL` | Static analysis according to its workflow triggers |
 
-The production dependency audit in `Test` is currently advisory through
-`continue-on-error: true`; do not describe it as a blocking security gate.
+The production dependency audit is a separate blocking `security-audit` job.
+The stable required `test` job fails unless unit/API/database checks, all three
+browser engines, and that audit all succeed. Direct pushes to `main` are blocked;
+open a pull request and wait for its required checks before merge.
 
 `Repair` runs only for a failed pull-request `Test` workflow, so a skip after a
-successful push is expected. Windows 10/11 workflows are `workflow_dispatch`
-only and require suitable self-hosted runners. None of the browser workflows is
+successful push is expected. Windows 10/11 run automatically on `windows-latest`
+for pushes and pull requests to `main`; they are hosted Windows browser checks,
+not physical-device qualification. None of the browser workflows is
 physical-device evidence by itself.
 
 ## Dated repair evidence
@@ -54,6 +58,30 @@ Local evidence at that same commit:
 These are historical results for `2926a4d`, not a standing claim about later
 commits. No independent V6 review or physical-device qualification was performed.
 
+QC Slice 3 local evidence on the working tree reconciled to
+`d7a2c953b4d1cab76b964ef2801489f5dd7f7df9`, 2026-11-29:
+
+- Chromium: 62 passed, 0 failed, 0 skipped.
+- WebKit: 54 passed, 0 failed, 8 Chromium-only visual comparisons skipped.
+- Firefox: 54 passed, 0 failed, 8 Chromium-only visual comparisons skipped.
+  One pre-rebase inventory `page.goto` timeout passed in isolation and in a
+  repeated complete suite without an application change. On a rebased tree,
+  one source-workbook reconnect attempt raced a disabled file input; enabled-
+  state waits fixed the test, followed by isolated and complete-suite passes.
+- Public Node tests: 488 total, 482 passed, 0 failed, 6 private-corpus skips.
+- Eight reviewed Chromium image comparisons passed. Four existing baselines
+  changed only for the intentional longer QC introduction and new tabs; four
+  new reference/advisory states were reviewed before acceptance.
+- Complete `db/run-local-tests.sh` harness: passed with exit status 0 after
+  sandbox recovery on the final `d7a2c953` reconciliation. Earlier interrupted
+  or launcher-failed attempts are not counted as evidence.
+- Build, typecheck, generated API declaration byte parity, no-AI/research guards,
+  agent-documentation checker, and the blocking production dependency audit passed.
+
+The older four-skip entries above remain historical evidence for their named
+commits. Browser emulation is not physical Android/iOS evidence; manual
+screen-reader and visual-contrast qualification remain unrun.
+
 ## Repairs already made — do not regress them
 
 - Six multi-engine harnesses once ran `which chromium` unconditionally on macOS
@@ -66,6 +94,10 @@ commits. No independent V6 review or physical-device qualification was performed
 - The mixed-workbook scenario waits for the source file input to become enabled
   before `setInputFiles()`. This fixes readiness without changing queue,
   rejection, exact-retry, staging, or no-Apply assertions.
+- The single-workbook reconnect scenario likewise waits for the file input and
+  Preview button to become enabled. A Firefox timeout at that boundary passed
+  in isolation before the repair; the repaired file and complete Firefox suite
+  both passed. No application behavior or assertion was weakened.
 - Inventory reconnect tests wait for canonical requests and enabled controls
   before reload. WebKit page-error filtering was not added.
 

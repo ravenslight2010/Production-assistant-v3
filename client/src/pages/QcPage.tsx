@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { RefreshCw } from "lucide-react";
 import {
   ApiError,
+  getQcReferences,
   getQcRunDashboard,
   getQcTargets,
   listRuns,
@@ -9,20 +10,29 @@ import {
   recordQcBrixCheck,
   recordQcCleaning,
   recordQcComponentCheck,
+  recordQcDateCodeCheck,
+  recordQcLabelCheck,
   recordQcLot,
   recordQcWeightCheck,
+  publishQcReference,
   saveQcTarget,
+  setQcReferenceStatus,
   signOffQcRun,
   verifyQcCleaning,
   type AuthSession,
   type QcDashboard,
   type QcRecordResult,
+  type QcReference,
+  type QcReferencePublishRequest,
+  type QcReferenceStatusRequest,
   type QcRunRecord,
   type QcTarget,
   type QcTargetSaveRequest,
   type Run,
 } from "../api";
+import { QcAdvisoryChecks, type QcAdvisorySubmission } from "../components/QcAdvisoryChecks";
 import { QcRecordForms, type QcRecordSubmission } from "../components/QcRecordForms";
+import { QcReferenceManager, type QcReferenceResult } from "../components/QcReferenceManager";
 import { QcRunVerification, type QcVerificationSubmission } from "../components/QcRunVerification";
 import { QcTargetManager } from "../components/QcTargetManager";
 import {
@@ -36,11 +46,13 @@ import {
   type PendingQcCommand,
 } from "../components/qc-storage";
 
-type Section = "run" | "verification" | "records" | "targets";
+type Section = "run" | "verification" | "records" | "advisory" | "references" | "targets";
 type RecordCommand = Extract<PendingQcCommand, { channel: "lot" | "weight-check" | "brix-check" }>;
 type VerificationCommand = Extract<PendingQcCommand, { channel: "component-check" | "allergen-review" | "cleaning" | "cleaning-verification" }>;
 type SignOffCommand = Extract<PendingQcCommand, { channel: "sign-off" }>;
-type EvidenceCommand = RecordCommand | VerificationCommand | SignOffCommand;
+type AdvisoryCommand = Extract<PendingQcCommand, { channel: "label-check" | "date-code-check" }>;
+type EvidenceCommand = RecordCommand | VerificationCommand | SignOffCommand | AdvisoryCommand;
+type ReferenceCommand = Extract<PendingQcCommand, { channel: "reference" | "reference-status" }>;
 type TargetCommand = Extract<PendingQcCommand, { channel: "target" }>;
 
 const reasonLabels: Record<string, string> = {
@@ -49,6 +61,11 @@ const reasonLabels: Record<string, string> = {
   "target-kind-mismatch": "Target kind does not match this measurement",
   "target-inactive": "Captured target is inactive",
   "unit-mismatch": "Measurement and target units differ",
+  missing: "No matching active reference exists",
+  withdrawn: "The matching reference is withdrawn",
+  stale: "The captured reference revision is stale",
+  ambiguous: "Multiple active references match; explicit selection is required",
+  inapplicable: "Reference kind or subject does not apply",
 };
 
 function message(cause: unknown, fallback: string): string {
@@ -60,6 +77,7 @@ function recordName(record: QcRunRecord): string {
     lot: "Lot", "weight-check": "Weight check", "brix-check": "Brix check",
     "component-check": "Component check", "allergen-review": "Allergen review",
     cleaning: "Cleaning", "cleaning-verification": "Cleaning verification", "sign-off": "QC sign-off",
+    "label-check": "Shipper label check", "date-code-check": "Date-code check",
   } as const;
   return names[record.kind];
 }
@@ -74,6 +92,9 @@ function observation(record: QcRunRecord): string {
   if (record.kind === "allergen-review") return `${record.details.component.productName} · ${record.details.stagingStatus === "unknown" ? "Unknown / not checked" : record.details.stagingStatus}`;
   if (record.kind === "cleaning") return `${record.details.area} · ${record.details.status === "unknown" ? "Unknown / not checked" : record.details.status}`;
   if (record.kind === "cleaning-verification") return `Cleaning · ${record.details.status}`;
+  if (record.kind === "label-check" || record.kind === "date-code-check") {
+    return `${record.details.subject} · ${record.details.observedText}`;
+  }
   return `Evidence through ${record.details.highWaterMark}`;
 }
 
@@ -94,7 +115,8 @@ function Evaluation({ record }: { record: QcRunRecord }) {
         {outcome === "not-evaluated" ? "Not evaluated" : outcome}
       </span>
       {record.details.notEvaluatedReason ? <span className="mt-2 block max-w-48 text-[11px] leading-4 text-muted-foreground">{reasonLabels[record.details.notEvaluatedReason]}</span> : null}
-      {record.details.target ? <span className="mt-2 block font-mono text-[10px] text-muted-foreground">{record.details.target.targetKey} · revision {record.details.target.revision}</span> : null}
+      {(record.kind === "weight-check" || record.kind === "brix-check") && record.details.target ? <span className="mt-2 block font-mono text-[10px] text-muted-foreground">{record.details.target.targetKey} · revision {record.details.target.revision}</span> : null}
+      {(record.kind === "label-check" || record.kind === "date-code-check") && record.details.reference ? <span className="mt-2 block font-mono text-[10px] text-muted-foreground">Reference revision {record.details.reference.revision}</span> : null}
     </div>
   );
 }
@@ -105,6 +127,9 @@ function evidenceOutcome(record: QcRunRecord): string {
     return `${recordName(record)} recorded with outcome ${record.details.outcome.replace("-", " ")}${record.details.notEvaluatedReason ? `: ${reasonLabels[record.details.notEvaluatedReason]}` : ""}.`;
   }
   if (record.kind === "sign-off") return `QC evidence signed off through high-water mark ${record.details.highWaterMark}.`;
+  if (record.kind === "label-check" || record.kind === "date-code-check") {
+    return `${recordName(record)} recorded with outcome ${record.details.outcome.replace("-", " ")}${record.details.notEvaluatedReason ? `: ${reasonLabels[record.details.notEvaluatedReason]}` : ""}. Literal comparison only; no shipping or regulatory decision.`;
+  }
   return `${recordName(record)} recorded.`;
 }
 
@@ -117,6 +142,8 @@ export function QcPage({ session, online }: { session: AuthSession; online: bool
   const [selectedId, setSelectedId] = useState<string | null>(() => readQcSelection(userId));
   const [dashboard, setDashboard] = useState<QcDashboard | null>(null);
   const [targets, setTargets] = useState<QcTarget[]>([]);
+  const [references, setReferences] = useState<QcReference[]>([]);
+  const [nextReferenceCursor, setNextReferenceCursor] = useState<string | null>(null);
   const [pending, setPending] = useState<PendingQcCommand | null>(() => readPendingQcCommand(userId));
   const [loading, setLoading] = useState(canRecord && online);
   const [saving, setSaving] = useState(false);
@@ -128,9 +155,10 @@ export function QcPage({ session, online }: { session: AuthSession; online: bool
   const dashboardRef = useRef<QcDashboard | null>(null);
   dashboardRef.current = dashboard;
 
-  const cacheConfirmed = useCallback((nextDashboard: QcDashboard, nextTargets: QcTarget[]): string | null => {
+  const cacheConfirmed = useCallback((nextDashboard: QcDashboard, nextTargets: QcTarget[],
+    nextReferences: QcReference[], referenceCursor: string | null): string | null => {
     try {
-      const cachedAt = writeQcCache(userId, nextDashboard, nextTargets);
+      const cachedAt = writeQcCache(userId, nextDashboard, nextTargets, nextReferences, referenceCursor);
       setLastConfirmed(cachedAt);
       return null;
     } catch {
@@ -148,13 +176,15 @@ export function QcPage({ session, online }: { session: AuthSession; online: bool
       setNotice(null);
     }
     try {
-      const [nextRuns, nextTargets] = await Promise.all([listRuns(100), getQcTargets()]);
+      const [nextRuns, nextTargets, referencePage] = await Promise.all([listRuns(100), getQcTargets(), getQcReferences()]);
       const chosen = nextRuns.find((run) => run.id === selectedId)
         ?? nextRuns.find((run) => run.status !== "completed") ?? nextRuns[0] ?? null;
       const nextDashboard = chosen ? await getQcRunDashboard(chosen.id) : null;
       if (requestGeneration !== generation.current) return false;
       setRuns(nextRuns);
       setTargets(nextTargets);
+      setReferences(referencePage.references);
+      setNextReferenceCursor(referencePage.nextCursor);
       if (chosen) {
         if (chosen.id !== selectedId) {
           setSelectedId(chosen.id);
@@ -165,7 +195,7 @@ export function QcPage({ session, online }: { session: AuthSession; online: bool
         setSelectedId(null);
         setDashboard(null);
       }
-      const cacheWarning = nextDashboard ? cacheConfirmed(nextDashboard, nextTargets) : null;
+      const cacheWarning = nextDashboard ? cacheConfirmed(nextDashboard, nextTargets, referencePage.references, referencePage.nextCursor) : null;
       setLastConfirmed(new Date().toISOString());
       setError(cacheWarning);
       if (!quiet) setNotice(nextDashboard ? "QC server state confirmed." : "No facility runs are available for QC.");
@@ -177,6 +207,8 @@ export function QcPage({ session, online }: { session: AuthSession; online: bool
       if (cached && !dashboardRef.current) {
         setDashboard(cached.dashboard);
         setTargets(cached.targets);
+        setReferences(cached.references);
+        setNextReferenceCursor(cached.nextReferenceCursor);
         setRuns([cached.dashboard.run]);
         setLastConfirmed(cached.cachedAt);
       }
@@ -194,6 +226,8 @@ export function QcPage({ session, online }: { session: AuthSession; online: bool
       setRuns([]);
       setDashboard(null);
       setTargets([]);
+      setReferences([]);
+      setNextReferenceCursor(null);
       setLoading(false);
       setError(null);
       return;
@@ -202,6 +236,8 @@ export function QcPage({ session, online }: { session: AuthSession; online: bool
       const cached = selectedId ? readQcCache(userId, selectedId) : null;
       setDashboard(cached?.dashboard ?? null);
       setTargets(cached?.targets ?? []);
+      setReferences(cached?.references ?? []);
+      setNextReferenceCursor(cached?.nextReferenceCursor ?? null);
       setRuns(cached ? [cached.dashboard.run] : []);
       setLastConfirmed(cached?.cachedAt ?? null);
       setLoading(false);
@@ -257,6 +293,8 @@ export function QcPage({ session, online }: { session: AuthSession; online: bool
       else if (command.channel === "component-check") result = await recordQcComponentCheck(command.request);
       else if (command.channel === "allergen-review") result = await recordQcAllergenReview(command.request);
       else if (command.channel === "cleaning") result = await recordQcCleaning(command.request);
+      else if (command.channel === "label-check") result = await recordQcLabelCheck(command.request);
+      else if (command.channel === "date-code-check") result = await recordQcDateCodeCheck(command.request);
       else if (command.channel === "cleaning-verification") result = await verifyQcCleaning(command.recordId, command.request);
       else {
         const signed = await signOffQcRun(command.runId, command.request);
@@ -265,7 +303,7 @@ export function QcPage({ session, online }: { session: AuthSession; online: bool
           resolvePending();
           setRuns((current) => current.some((run) => run.id === signed.run.id)
             ? current.map((run) => run.id === signed.run.id ? signed.run : run) : [signed.run, ...current]);
-          const cacheWarning = cacheConfirmed(signed, targets);
+          const cacheWarning = cacheConfirmed(signed, targets, references, nextReferenceCursor);
           if (signed.run.id === selectedId) setDashboard(signed);
           setNotice(null);
           setError(`${cacheWarning ? `${cacheWarning} ` : ""}QC evidence changed before sign-off. The canonical dashboard is now shown at high-water mark ${signed.highWaterMark}; review it before signing again. No sign-off was written.`);
@@ -277,7 +315,7 @@ export function QcPage({ session, online }: { session: AuthSession; online: bool
       resolvePending();
       setRuns((current) => current.some((run) => run.id === result.run.id)
         ? current.map((run) => run.id === result.run.id ? result.run : run) : [result.run, ...current]);
-      const cacheWarning = cacheConfirmed(result, targets);
+      const cacheWarning = cacheConfirmed(result, targets, references, nextReferenceCursor);
       if (result.run.id === selectedId) setDashboard(result);
       setError(cacheWarning);
       setNotice(`${result.replayed ? "Previous request confirmed by exact retry. " : ""}${evidenceOutcome(result.record)}`);
@@ -327,6 +365,15 @@ export function QcPage({ session, online }: { session: AuthSession; online: bool
     return begin(command) ? executeRecord(command) : false;
   }
 
+  async function submitAdvisory(submission: QcAdvisorySubmission): Promise<boolean> {
+    if (!selectedId || !dashboard || loading || saving || pending || !online) return false;
+    const command: AdvisoryCommand = {
+      channel: submission.kind,
+      request: { requestId: crypto.randomUUID(), runId: selectedId, details: submission.details },
+    };
+    return begin(command) ? executeRecord(command) : false;
+  }
+
   async function submitSignOff(): Promise<boolean> {
     if (!selectedId || !dashboard || loading || saving || pending || !online || !canManage) return false;
     const command: SignOffCommand = {
@@ -348,13 +395,13 @@ export function QcPage({ session, online }: { session: AuthSession; online: bool
       resolvePending();
       setTargets(result.targets);
       if (result.outcome === "conflict") {
-        if (dashboard) cacheConfirmed(dashboard, result.targets);
+        if (dashboard) cacheConfirmed(dashboard, result.targets, references, nextReferenceCursor);
         setNotice(null);
         setError("This target changed before your save. The unapplied values and canonical revision are shown for review; nothing was overwritten.");
         return { status: "conflict", targets: result.targets };
       }
       if (dashboard) {
-        const cacheWarning = cacheConfirmed(dashboard, result.targets);
+        const cacheWarning = cacheConfirmed(dashboard, result.targets, references, nextReferenceCursor);
         setError(cacheWarning);
       }
       setNotice(`${result.replayed ? "Previous request confirmed by exact retry. " : ""}Target ${result.target.targetKey} saved at revision ${result.target.revision}. Historical measurements keep their captured target.`);
@@ -377,6 +424,82 @@ export function QcPage({ session, online }: { session: AuthSession; online: bool
     }
   }
 
+  async function executeReference(command: ReferenceCommand): Promise<QcReferenceResult> {
+    if (!online || writeLock.current) return { status: "failed" };
+    writeLock.current = true;
+    setSaving(true);
+    setError(null);
+    const requestGeneration = generation.current;
+    try {
+      const result = command.channel === "reference"
+        ? await publishQcReference(command.request)
+        : await setQcReferenceStatus(command.referenceId, command.request);
+      if (requestGeneration !== generation.current) return { status: "failed" };
+      resolvePending();
+      setReferences(result.references);
+      setNextReferenceCursor(result.nextCursor);
+      const cacheWarning = dashboard
+        ? cacheConfirmed(dashboard, targets, result.references, result.nextCursor) : null;
+      if (result.outcome === "conflict") {
+        setNotice(null);
+        setError(`${cacheWarning ? `${cacheWarning} ` : ""}This reference changed before your save. The canonical reference and revision are shown for review; nothing was overwritten.`);
+        return { status: "conflict", references: result.references };
+      }
+      setError(cacheWarning);
+      setNotice(`${result.replayed ? "Previous request confirmed by exact retry. " : ""}Reference ${result.reference.subject} saved at revision ${result.reference.revision}; status ${result.reference.status}. Historical checks keep their captured version.`);
+      return { status: "saved" };
+    } catch (cause) {
+      if (requestGeneration !== generation.current) return { status: "failed" };
+      const status = cause instanceof ApiError ? cause.status : 0;
+      if (!(status === 0 || status === 401 || status === 403 || status === 429 || status >= 500)) resolvePending();
+      setNotice(null);
+      if (status === 0 || status === 429 || status >= 500) {
+        setError(`${message(cause, "The reference change was not confirmed.")} Retry the same request; its request ID prevents duplicate reference writes.`);
+      } else if (status === 401) setError("Your session expired. Sign in again, then retry the retained request.");
+      else if (status === 403) setError("Your session no longer authorizes reference management. Refresh your session before retrying.");
+      else setError(message(cause, "The reference was rejected. Review the values and submit a new request."));
+      return { status: "failed" };
+    } finally {
+      writeLock.current = false;
+      setSaving(false);
+    }
+  }
+
+  function submitReference(request: Omit<QcReferencePublishRequest, "requestId">): Promise<QcReferenceResult> {
+    if (loading || saving || pending || !online || !canManage) return Promise.resolve({ status: "failed" });
+    const command: ReferenceCommand = { channel: "reference", request: { ...request, requestId: crypto.randomUUID() } };
+    return begin(command) ? executeReference(command) : Promise.resolve({ status: "failed" });
+  }
+
+  function submitReferenceStatus(referenceId: string,
+    request: Omit<QcReferenceStatusRequest, "requestId">): Promise<QcReferenceResult> {
+    if (loading || saving || pending || !online || !canManage) return Promise.resolve({ status: "failed" });
+    const command: ReferenceCommand = {
+      channel: "reference-status", referenceId,
+      request: { ...request, requestId: crypto.randomUUID() },
+    };
+    return begin(command) ? executeReference(command) : Promise.resolve({ status: "failed" });
+  }
+
+  async function loadMoreReferences() {
+    if (!nextReferenceCursor || loading || saving || !online) return;
+    setLoading(true);
+    setError(null);
+    try {
+      const page = await getQcReferences(nextReferenceCursor);
+      const merged = [...references, ...page.references.filter((incoming) =>
+        !references.some((current) => current.referenceId === incoming.referenceId))];
+      setReferences(merged);
+      setNextReferenceCursor(page.nextCursor);
+      if (dashboard) setError(cacheConfirmed(dashboard, targets, merged, page.nextCursor));
+      setNotice(`Loaded ${page.references.length} more references.`);
+    } catch (cause) {
+      setError(message(cause, "More QC references could not be loaded. Retry while online."));
+    } finally {
+      setLoading(false);
+    }
+  }
+
   function submitTarget(request: Omit<QcTargetSaveRequest, "requestId">) {
     if (loading || saving || pending || !online || !canManage) return Promise.resolve({ status: "failed" as const });
     const command: TargetCommand = { channel: "target", request: { ...request, requestId: crypto.randomUUID() } };
@@ -386,11 +509,13 @@ export function QcPage({ session, online }: { session: AuthSession; online: bool
   function retryPending() {
     if (!pending || saving || !online) return;
     if (pending.channel === "target") void executeTarget(pending);
+    else if (pending.channel === "reference" || pending.channel === "reference-status") void executeReference(pending);
     else void executeRecord(pending);
   }
 
   const recordDisabled = !online || loading || saving || pending !== null || !dashboard;
   const targetDisabled = !online || loading || saving || pending !== null;
+  const referenceDisabled = targetDisabled;
   const lots = dashboard?.records.filter((record) => record.kind === "lot").length ?? 0;
   const weights = dashboard?.records.filter((record) => record.kind === "weight-check").length ?? 0;
   const brixChecks = dashboard?.records.filter((record) => record.kind === "brix-check").length ?? 0;
@@ -401,7 +526,7 @@ export function QcPage({ session, online }: { session: AuthSession; online: bool
         <div>
           <p className="eyebrow">Run evidence · server confirmed</p>
           <h1>Quality control</h1>
-          <p>Record run evidence, effective-component and allergen reviews, cleaning verification, and exact-boundary QC sign-off. Every measurement retains its reviewed target snapshot.</p>
+          <p>Record run evidence, literal label/date-code checks, effective-component and allergen reviews, cleaning verification, and exact-boundary QC sign-off. Every measurement retains its reviewed target snapshot.</p>
         </div>
         <div className="flex items-center gap-3">
           <span className="hidden text-right text-xs text-muted-foreground sm:block">Confirmed read<br /><strong className="font-medium text-foreground">{lastConfirmed ? new Date(lastConfirmed).toLocaleString() : "Not yet"}</strong></span>
@@ -419,7 +544,7 @@ export function QcPage({ session, online }: { session: AuthSession; online: bool
         <>
           {error ? <div className="error-banner" role="alert">{error}</div> : null}
           {notice ? <div className="notice-banner" role="status">{notice}<button type="button" className="ml-auto underline" onClick={() => setNotice(null)}>Dismiss</button></div> : null}
-          {!online ? <div className="error-banner border-amber-500/40 bg-amber-500/10 text-amber-300" role="status">Read-only offline. All QC recording and target writes are disabled; reconnect before retrying an unconfirmed request.</div> : null}
+          {!online ? <div className="error-banner border-amber-500/40 bg-amber-500/10 text-amber-300" role="status">Read-only offline. All QC recording, reference, and target writes are disabled; reconnect before retrying an unconfirmed request.</div> : null}
           {pending ? (
             <div className="error-banner border-amber-500/40 bg-amber-500/10 text-amber-300" role="status">
               <span className="min-w-0 flex-1">One {pending.channel === "target" ? "target change" : pending.channel === "sign-off" ? "QC sign-off" : `${pending.channel} record`} has not been confirmed. Retry the exact request instead of creating another.</span>
@@ -429,11 +554,11 @@ export function QcPage({ session, online }: { session: AuthSession; online: bool
 
           <div className="mt-6 flex flex-wrap items-end justify-between gap-3 border-b border-border/70 pb-3">
             <div className="flex flex-wrap gap-1" role="tablist" aria-label="QC workspace">
-              {([{ id: "run", label: "Run" }, { id: "verification", label: "Run verification" }, { id: "records", label: `Records${dashboard ? ` (${dashboard.records.length})` : ""}` }, { id: "targets", label: `Targets (${targets.length})` }] as { id: Section; label: string }[]).map((item) => (
+              {([{ id: "run", label: "Run" }, { id: "verification", label: "Run verification" }, { id: "records", label: `Records${dashboard ? ` (${dashboard.records.length})` : ""}` }, { id: "advisory", label: "Advisory checks" }, { id: "references", label: `References (${references.length})` }, { id: "targets", label: `Targets (${targets.length})` }] as { id: Section; label: string }[]).map((item) => (
                 <button key={item.id} type="button" role="tab" aria-selected={section === item.id} className={`nav-tab ${section === item.id ? "nav-tab-active" : ""}`} onClick={() => setSection(item.id)}>{item.label}</button>
               ))}
             </div>
-            {(runs.length > 0 || selectedId) && section !== "targets" ? (
+            {(runs.length > 0 || selectedId) && section !== "targets" && section !== "references" ? (
               <label className="w-full text-xs font-medium text-muted-foreground sm:w-auto sm:min-w-72" htmlFor="qc-run-selector">QC run
                 <select id="qc-run-selector" className="field mt-1.5" value={selectedId ?? ""} onChange={(event) => selectRun(event.target.value)} disabled={loading && runs.length === 0}>
                   {!selectedId ? <option value="">Select a run</option> : null}
@@ -506,6 +631,21 @@ export function QcPage({ session, online }: { session: AuthSession; online: bool
             </div>
           ) : null}
           {section === "records" && !dashboard ? <section className="panel mt-5"><h2 className="text-lg font-semibold">Select a confirmed run</h2><p className="mt-2 text-sm text-muted-foreground">QC records can only be entered against a facility-owned run loaded from the server or a labeled confirmed offline view.</p></section> : null}
+
+          {section === "advisory" ? (
+            dashboard ? <div className="mt-5"><QcAdvisoryChecks key={dashboard.run.id} runId={dashboard.run.id}
+              records={dashboard.records} references={references} disabled={recordDisabled} onSubmit={submitAdvisory} /></div>
+              : <section className="panel mt-5"><h2 className="text-lg font-semibold">Select a confirmed run</h2><p className="mt-2 text-sm text-muted-foreground">Advisory checks require a facility-owned run loaded from the server or a labeled confirmed offline view. Offline views remain read-only.</p></section>
+          ) : null}
+
+          {section === "references" ? (
+            <div className="mt-5">
+              <QcReferenceManager references={references} canManage={canManage} disabled={referenceDisabled}
+                onPublish={submitReference} onStatus={submitReferenceStatus} />
+              {nextReferenceCursor ? <button type="button" className="button-secondary mt-4" onClick={() => void loadMoreReferences()}
+                disabled={!online || loading || saving}>Load more references</button> : null}
+            </div>
+          ) : null}
 
           {section === "targets" ? <div className="mt-5"><QcTargetManager targets={targets} canManage={canManage} disabled={targetDisabled} onSave={submitTarget} /></div> : null}
         </>

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { evaluateQcMeasurement, hasNewQcEvidenceSinceSignOff } from "./qc-domain.mjs";
+import { evaluateQcLiteral, evaluateQcMeasurement, hasNewQcEvidenceSinceSignOff, normalizeQcLiteral } from "./qc-domain.mjs";
 import { createQcService, QcServiceError } from "./qc-service.mjs";
 
 const actorId = "81000000-0000-4000-8000-000000000001";
@@ -260,4 +260,181 @@ test("QC storage errors map to deliberate safe statuses without exposing SQL", a
       return true;
     });
   }
+});
+
+
+const referenceId = "81000000-0000-4000-8000-000000000008";
+
+function referenceVersion(overrides = {}) {
+  return {
+    referenceId, kind: "label", subject: "Outer shipper", text: "KEEP FROZEN",
+    revision: 1, status: "active", updatedBy: actorId, updatedAt, ...overrides,
+  };
+}
+
+function reference(overrides = {}) {
+  const current = referenceVersion(overrides);
+  return { ...current, createdBy: actorId, createdAt: updatedAt, versions: [current] };
+}
+
+function literalRecord(kind = "label-check", details = {}, overrides = {}) {
+  const referenceSnapshot = referenceVersion();
+  return record(kind, {
+    subject: "Outer shipper", observedText: "KEEP FROZEN", referenceId,
+    expectedReferenceRevision: 1, notes: "", comparison: "literal-nfc-trim",
+    reference: referenceSnapshot, outcome: "pass", notEvaluatedReason: null, ...details,
+  }, overrides);
+}
+
+function referenceMutation(overrides = {}) {
+  const current = reference();
+  return {
+    outcome: "accepted", replayed: false, reference: current,
+    references: [current], nextCursor: null, ...overrides,
+  };
+}
+
+test("QC literal normalization is NFC plus boundary trim only", () => {
+  assert.equal(normalizeQcLiteral("  Cafe\u0301  "), "Café");
+  assert.equal(normalizeQcLiteral(" A  B "), "A  B");
+  assert.equal(normalizeQcLiteral(" A-B "), "A-B");
+  assert.throws(() => normalizeQcLiteral(null), /must be a string/);
+});
+
+test("QC literal evaluation preserves meaningful differences and every unavailable reason", () => {
+  const input = {
+    kind: "label-check", subject: "Outer shipper", observedText: "KEEP FROZEN",
+    reference: referenceVersion(), expectedReferenceRevision: 1,
+  };
+  assert.deepEqual(evaluateQcLiteral(input), { outcome: "pass", notEvaluatedReason: null });
+  assert.equal(evaluateQcLiteral({ ...input, observedText: "keep frozen" }).outcome, "fail");
+  assert.equal(evaluateQcLiteral({ ...input, observedText: "KEEP-FROZEN" }).outcome, "fail");
+  assert.equal(evaluateQcLiteral({ ...input, observedText: "KEEP  FROZEN" }).outcome, "fail");
+  assert.equal(evaluateQcLiteral({ ...input, reference: null, unavailableReason: "missing" }).notEvaluatedReason, "missing");
+  assert.equal(evaluateQcLiteral({ ...input, reference: null, unavailableReason: "ambiguous" }).notEvaluatedReason, "ambiguous");
+  assert.equal(evaluateQcLiteral({ ...input, reference: null, unavailableReason: "withdrawn" }).notEvaluatedReason, "withdrawn");
+  assert.equal(evaluateQcLiteral({ ...input, reference: referenceVersion({ kind: "date-code" }) }).notEvaluatedReason, "inapplicable");
+  assert.equal(evaluateQcLiteral({ ...input, subject: "Different" }).notEvaluatedReason, "inapplicable");
+  assert.equal(evaluateQcLiteral({ ...input, reference: referenceVersion({ status: "withdrawn" }) }).notEvaluatedReason, "withdrawn");
+  assert.equal(evaluateQcLiteral({ ...input, expectedReferenceRevision: 2 }).notEvaluatedReason, "stale");
+  assert.equal(evaluateQcLiteral({ ...input, kind: "date-code-check", observedText: "2032-06-02",
+    reference: referenceVersion({ kind: "date-code", text: "02 JUN 2032" }) }).outcome, "fail");
+  assert.throws(() => evaluateQcLiteral({ ...input, reference: null, unavailableReason: "pass" }), /Invalid unavailable/);
+  assert.throws(() => evaluateQcLiteral({ ...input, kind: "weight-check" }), /Unsupported/);
+});
+
+test("QC reference reads normalize filters and cursors and reject invalid responses", async () => {
+  const listed = { references: [reference()], nextCursor: "T3V0ZXIgc2hpcHBlcg.81000000-0000-4000-8000-000000000008" };
+  const { service, calls } = serviceWith(listed);
+  const result = await service.listReferences({ auth,
+    filters: { kind: "label", status: "active", query: "  Outer  " }, cursor: listed.nextCursor });
+  assert.equal(result.references.length, 1);
+  assert.match(calls[0].text, /list_qc_references/);
+  assert.deepEqual(calls[0].values, [actorId, JSON.stringify({ kind: "label", status: "active", query: "Outer" }), listed.nextCursor]);
+  await service.listReferences({ auth });
+  assert.deepEqual(calls[1].values, [actorId, JSON.stringify({ kind: null, status: null, query: null }), null]);
+  for (const options of [
+    { filters: { kind: "other" } }, { filters: { status: "deleted" } },
+    { filters: { unsupported: true } }, { cursor: "bad cursor" },
+  ]) await assert.rejects(() => service.listReferences({ auth, ...options }), QcServiceError);
+  assert.equal(calls.length, 2);
+  const invalid = serviceWith({ references: [reference({ text: " unnormalized " })], nextCursor: null });
+  await assert.rejects(() => invalid.service.listReferences({ auth }), /invalid response/);
+  await assert.rejects(() => service.listReferences({ auth: { ...auth, capabilities: [] } }), /does not include/);
+});
+
+test("QC reference publication normalizes canonical hashes and validates accepted/conflict responses", async () => {
+  const { service, calls } = serviceWith(referenceMutation());
+  const first = await service.publishReference({ auth, requestId, referenceId, expectedRevision: 0,
+    details: { kind: "label", subject: "  Outer shipper  ", text: "  KEEP FROZEN  " } });
+  assert.equal(first.reference.revision, 1);
+  assert.match(calls[0].text, /publish_qc_reference/);
+  assert.deepEqual(calls[0].values.slice(0, 2), [actorId, requestId]);
+  assert.match(calls[0].values[2], /^[0-9a-f]{64}$/u);
+  assert.deepEqual(JSON.parse(calls[0].values[5]), { kind: "label", subject: "Outer shipper", text: "KEEP FROZEN" });
+  const reverseKeys = (value) => Array.isArray(value) ? value.map(reverseKeys)
+    : value && typeof value === "object"
+      ? Object.fromEntries(Object.entries(value).reverse().map(([key, nested]) => [key, reverseKeys(nested)])) : value;
+  const jsonbOrdered = serviceWith(reverseKeys(referenceMutation()));
+  assert.equal((await jsonbOrdered.service.publishReference({ auth, requestId, referenceId, expectedRevision: 0,
+    details: { kind: "label", subject: "Outer shipper", text: "KEEP FROZEN" } })).outcome, "accepted",
+  "JSONB object key order must not invalidate an otherwise canonical reference response");
+  await service.publishReference({ auth, requestId, referenceId, expectedRevision: 0,
+    details: { text: "KEEP FROZEN", subject: "Outer shipper", kind: "label" } });
+  assert.equal(calls[1].values[2], calls[0].values[2]);
+
+  const conflict = serviceWith({ outcome: "conflict", replayed: false, references: [reference()], nextCursor: null });
+  assert.equal((await conflict.service.publishReference({ auth, requestId, referenceId, expectedRevision: 0,
+    details: { kind: "label", subject: "Outer shipper", text: "KEEP FROZEN" } })).outcome, "conflict");
+  await assert.rejects(() => service.publishReference({ auth: { ...auth, capabilities: ["record-qc"] },
+    requestId, referenceId, expectedRevision: 0,
+    details: { kind: "label", subject: "Outer shipper", text: "KEEP FROZEN" } }), /QC manager/);
+  await assert.rejects(() => service.publishReference({ auth, requestId, referenceId, expectedRevision: -1,
+    details: { kind: "label", subject: "Outer shipper", text: "KEEP FROZEN" } }), /revision/);
+  const tampered = serviceWith(referenceMutation({ unexpected: true }));
+  await assert.rejects(() => tampered.service.publishReference({ auth, requestId, referenceId, expectedRevision: 0,
+    details: { kind: "label", subject: "Outer shipper", text: "KEEP FROZEN" } }), /invalid response/);
+});
+
+test("QC reference status commands are revision fenced and verify the requested status", async () => {
+  const withdrawn = reference({ status: "withdrawn", revision: 2, versions: undefined });
+  withdrawn.versions = [referenceVersion({ status: "withdrawn", revision: 2 }), referenceVersion()];
+  const { service, calls } = serviceWith(referenceMutation({ reference: withdrawn, references: [withdrawn] }));
+  const result = await service.setReferenceStatus({ auth, requestId, referenceId, expectedRevision: 1, status: "withdrawn" });
+  assert.equal(result.reference.status, "withdrawn");
+  assert.match(calls[0].text, /set_qc_reference_status/);
+  assert.deepEqual(calls[0].values.slice(3), [referenceId, 1, "withdrawn"]);
+  const wrong = serviceWith(referenceMutation());
+  await assert.rejects(() => wrong.service.setReferenceStatus({ auth, requestId, referenceId,
+    expectedRevision: 1, status: "withdrawn" }), /invalid response/);
+  await assert.rejects(() => service.setReferenceStatus({ auth, requestId, referenceId,
+    expectedRevision: 0, status: "active" }), /revision/);
+  await assert.rejects(() => service.setReferenceStatus({ auth, requestId, referenceId,
+    expectedRevision: 1, status: "deleted" }), /active or withdrawn/);
+});
+
+test("QC label and date-code records use literal normalizers and parameterized SQL", async (t) => {
+  for (const kind of ["label-check", "date-code-check"]) {
+    await t.test(kind, async () => {
+      const stored = literalRecord(kind, kind === "date-code-check" ? {
+        reference: referenceVersion({ kind: "date-code", text: "02 JUN 2032" }),
+        observedText: "02 JUN 2032",
+      } : {});
+      const { service, calls } = serviceWith({ outcome: "accepted", replayed: false,
+        record: stored, ...dashboard([stored]) });
+      const result = await service.record({ auth, kind, requestId, runId, details: {
+        subject: "  Outer shipper  ", observedText: kind === "date-code-check" ? " 02 JUN 2032 " : " KEEP FROZEN ",
+        referenceId: referenceId.toUpperCase(), expectedReferenceRevision: 1, notes: "  Observed at pack-out  ",
+      } });
+      assert.equal(result.record.kind, kind);
+      assert.match(calls[0].text, new RegExp(kind === "label-check" ? "record_qc_label_check" : "record_qc_date_code_check"));
+      assert.deepEqual(JSON.parse(calls[0].values[4]), {
+        subject: "Outer shipper", observedText: kind === "date-code-check" ? "02 JUN 2032" : "KEEP FROZEN",
+        referenceId, expectedReferenceRevision: 1, notes: "Observed at pack-out",
+      });
+      assert.equal("reference" in JSON.parse(calls[0].values[4]), false);
+      assert.equal("outcome" in JSON.parse(calls[0].values[4]), false);
+    });
+  }
+});
+
+test("QC literal storage responses are recomputed and malformed snapshots fail closed", async () => {
+  const details = {
+    subject: "Outer shipper", observedText: "KEEP FROZEN", referenceId,
+    expectedReferenceRevision: 1, notes: "",
+  };
+  const wrongRecord = literalRecord("label-check", { outcome: "fail" });
+  const wrong = serviceWith({ outcome: "accepted", replayed: false,
+    record: wrongRecord, ...dashboard([wrongRecord]) });
+  await assert.rejects(() => wrong.service.record({ auth, kind: "label-check", requestId, runId, details }), /invalid response/);
+  const missingReference = literalRecord("label-check", {
+    reference: null, referenceId: null, expectedReferenceRevision: null,
+    outcome: "pass", notEvaluatedReason: null,
+  });
+  const malformed = serviceWith({ outcome: "accepted", replayed: false,
+    record: missingReference, ...dashboard([missingReference]) });
+  await assert.rejects(() => malformed.service.record({ auth, kind: "label-check", requestId, runId,
+    details: { ...details, referenceId: null, expectedReferenceRevision: null } }), /invalid response/);
+  await assert.rejects(() => wrong.service.record({ auth, kind: "label-check", requestId, runId,
+    details: { ...details, extra: true } }), /unsupported fields/);
 });
