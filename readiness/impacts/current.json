@@ -1,25 +1,10 @@
 {
   "version": "v3-impact/1",
-  "base": "1aab1bb4194306a5e0cfe9dc683e46c9aff3c3c1",
+  "base": "d8981b5e666e05127b6133dca8860dfcfa5321f2",
   "entries": [
     {
-      "capability": "database",
-      "sourceDigest": "6e74f15d17841443be24c13bc2736e0d884a36e46e4d1f9608bdaec218ce9ed1",
-      "invariants": [
-        "fresh-and-repeat",
-        "execute-only-role",
-        "supported-upgrade",
-        "atomic-commands"
-      ],
-      "tests": [
-        "db/supported-upgrade-rehearsal.test.sql"
-      ],
-      "mode": "extended",
-      "explanation": "Rehearses the supported schema 0032 boundary with synthetic schedule and receipt state, applies 0033 twice, verifies state and privilege preservation, and proves restricted-role reconnect replay remains atomic without a second mutation."
-    },
-    {
       "capability": "readiness",
-      "sourceDigest": "a362d37530b70c5dc04fa1fea53b198792ac17ac8df9129a01b26a140f5f0109",
+      "sourceDigest": "bac5f1d618b41920800696683cb79f0dc30baa0eb677061140a1c5f24a1b18e0",
       "invariants": [
         "exact-revision",
         "fail-closed",
@@ -27,10 +12,10 @@
         "coverage-traceability"
       ],
       "tests": [
-        "scripts/readiness-runner.test.mjs"
+        "scripts/readiness-coverage.test.mjs"
       ],
       "mode": "extended",
-      "explanation": "Accepts valid zero-result CodeQL SARIF without rule metadata while retaining fail-closed driver, finding, and rule checks. Removes only evidence-backed maintainer gaps, preserves administrator blockers, and registers the new upgrade rehearsal for coverage traceability."
+      "explanation": "The owner approved automated public main coverage. Tests cover explicit opt-in for main push/manual events, review defaults for missing/unknown policy and non-main refs/events, independent PR policy, and continued rejection of invalid invariant references or unexplained retirements. Private approval, signed receipts, security authorization and protected-runner blockers are unchanged."
     }
   ]
 }
