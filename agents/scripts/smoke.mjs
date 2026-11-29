@@ -55,7 +55,7 @@ export function summarizeChecks(checks) {
 
 // ---- live checks ----
 
-async function check(name, fn) {
+export async function check(name, fn) {
   try {
     const detail = await fn();
     return { name, ok: detail === undefined, detail };

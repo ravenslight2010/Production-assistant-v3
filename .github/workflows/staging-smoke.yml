@@ -1,0 +1,32 @@
+name: Staging smoke
+
+on:
+  workflow_dispatch:
+    inputs:
+      base_url:
+        description: Isolated staging HTTPS root URL
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  read-only-smoke:
+    name: Read-only isolated staging checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: staging
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Set up Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: '24.22.3'
+
+      - name: Run health, static-shell, manifest, and service-worker checks
+        env:
+          V3_STAGING_BASE_URL: ${{ inputs.base_url }}
+        run: node agents/scripts/staging-smoke.mjs

@@ -1,7 +1,8 @@
 # Browser and hosted CI memory
 
-Current topology verified against `d7a2c953b4d1cab76b964ef2801489f5dd7f7df9`
-on 2026-11-29. Re-read the workflows before relying on this map.
+Current topology verified against the test-hardening working tree based on
+`5133ca3744b9de600c7ffd404100e1f81761f84a` on 2026-11-29. Re-read the workflows
+before relying on this map.
 
 ## Repository-native browser tests
 
@@ -39,6 +40,16 @@ successful push is expected. Windows 10/11 run automatically on `windows-latest`
 for pushes and pull requests to `main`; they are hosted Windows browser checks,
 not physical-device qualification. None of the browser workflows is
 physical-device evidence by itself.
+
+`Browser stability` is scheduled weekly and manually dispatchable. It repeats
+`accounts`, `inventory`, and `schedule` three times on Ubuntu WebKit and Windows
+Chromium with per-file deadlines. It has no pull-request trigger and uploads only
+sanitized JSON outcome logs; screenshots and browser captures are disabled or
+excluded. `Staging smoke` is manual-only, gated by the `staging` environment and
+an explicit HTTPS root input, and uses no credentials or mutation/deployment
+steps. Actual staging is **NOT RUN** as of 2026-11-29 because no isolated staging
+target is configured. The client's four checks passed against a disposable
+loopback fixture; that is not hosted staging evidence.
 
 ## Dated repair evidence
 

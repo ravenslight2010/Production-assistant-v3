@@ -126,7 +126,12 @@ See [Run browser tests](skills/run-browser-tests.md) before changing a harness.
 browser engines, database tests, and repository guards. Separate automatic
 workflows cover emulated WebKit mobile viewports, Chromium mobile viewports,
 PWA files, and CodeQL. `Repair` is expected to skip on successful `Test` runs.
-Windows workflows are manual-only and require suitable self-hosted runners.
+Windows 10/11 workflows run automatically on `windows-latest`; they are hosted
+browser checks, not physical-device qualification. `Browser stability` runs
+weekly or manually on Ubuntu WebKit and Windows Chromium without blocking
+ordinary pull requests. `Staging smoke` is manual-only, requires the `staging`
+environment and an explicit isolated HTTPS root URL, and performs read-only GET
+checks without credentials or deployment.
 Read [Browser and CI memory](memory/browser-and-ci.md) and
 [Repair hosted CI](skills/repair-hosted-ci.md) before changing these lanes.
 
@@ -177,3 +182,9 @@ change.
 environment variables only — never commit them. See the file header. A smoke
 failure is not proof of a product regression until the client protocol and
 disposable environment have been checked.
+
+`agents/scripts/staging-smoke.mjs` is the separate read-only staging client. It
+checks health, the static shell, manifest, and service worker with GET requests
+only. Its CLI requires an explicit isolated HTTPS root; loopback HTTP exists only
+as an in-process test option. It never signs in, deploys, or mutates application
+state.

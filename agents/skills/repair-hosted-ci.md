@@ -52,8 +52,11 @@ update and confirm the published tree/commit before watching workflows.
 Watch every automatic workflow triggered by the published commit: `Test`,
 `Safari iOS`, `Android Chrome`, `PWA checks`, and `CodeQL` when applicable.
 `Repair` should skip after a successful `Test` run; that skip is expected.
-Windows 10/11 are manual-only and require self-hosted runners, so do not list
-them as automatic failures or physical-device evidence.
+Windows 10/11 run automatically on `windows-latest` for pushes and pull requests
+to `main`; include their actual results. `Browser stability` is weekly/manual
+and non-blocking for ordinary pull requests. `Staging smoke` runs only by manual
+dispatch against an explicitly supplied isolated staging HTTPS root. None of
+these lanes is physical-device evidence.
 
 A green emulated lane repairs CI only. It does not authorize deployment or prove
 physical-device/production readiness.

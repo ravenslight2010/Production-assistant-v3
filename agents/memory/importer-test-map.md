@@ -15,6 +15,7 @@ before relying on them.
 | Schedule workbook | `core/schedule-workbook-import.mjs` and `core/schedule-workbook-import.test.mjs` | Explicit dates/day blocks, schedule normalization, unsupported templates, and no guessed schedule date. |
 | Capacity workbook | `core/workbook-capacity-import.mjs` and `core/workbook-capacity-import.test.mjs` | Capacity/template mapping, strict source values, and unresolved unsupported layouts. |
 | Private corpus boundary | `core/private-source-corpus.mjs`, `core/private-source-corpus.test.mjs`, and `core/source-workbook-corpus.test.mjs` | Manifest and corpus availability checks without committing workbooks or expected customer data. |
+| Public generated corpus | `core/public-source-corpus.test.mjs` | Six ordinary `pnpm test` regressions for generated manifest accounting, parser counts and relationships, deterministic combined projection, schedule outcomes, station source pins, and dough/shipping values and citations. These synthetic fixtures are not private-workbook fidelity evidence. |
 
 ## End-to-end and database checks
 
