@@ -326,6 +326,23 @@ export function applyScheduleCommand(schedule, command) {
       runs.splice(command.toIndex, 0, run);
       break;
     }
+    case "reorder": {
+      // Display-oriented reorder: the listed run ids come first in the given
+      // order; runs not listed keep their relative position and follow the
+      // ordered ones (v1 home.tsx applyScheduleOrder parity). Duplicate or
+      // unknown ids are rejected so the result cannot duplicate runs.
+      const order = command?.order;
+      if (!Array.isArray(order) || order.length > runs.length
+          || order.some((id) => typeof id !== "string" || find(id) === -1)
+          || new Set(order).size !== order.length) {
+        throw new ScheduleValidationError("Choose a valid run order.");
+      }
+      const byId = new Map(runs.map((run) => [run.id, run]));
+      const ordered = order.map((id) => byId.get(id));
+      for (const run of runs) if (!order.includes(run.id)) ordered.push(run);
+      runs.splice(0, runs.length, ...ordered);
+      break;
+    }
     case "swap": {
       const first = find(command?.firstRunId);
       const second = find(command?.secondRunId);

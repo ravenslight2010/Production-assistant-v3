@@ -23,6 +23,7 @@ import {
   stageScheduleImport,
 } from "../api";
 import { ScheduleImport } from "../components/ScheduleImport";
+import { ScheduleQaPanel } from "../components/ScheduleQaPanel";
 import { ScheduleRunCard } from "../components/ScheduleRunCard";
 import { ScheduleTimeline } from "../components/ScheduleTimeline";
 import { SubstitutionManager } from "../components/SubstitutionManager";
@@ -611,6 +612,15 @@ export function SchedulePage({ session, online }: { session: AuthSession; online
                     onClick={() => submitCommand({ type: "swap", firstRunId: swapFirst, secondRunId: swapSecond })}
                   ><ArrowLeftRight className="h-4 w-4" />Swap selected runs</button>
                 </section>
+
+                {schedule && catalog ? (
+                  <ScheduleQaPanel
+                    schedule={schedule}
+                    catalog={catalog}
+                    disabled={writeDisabled || schedule.date !== date}
+                    onReorder={(order) => submitCommand({ type: "reorder", order })}
+                  />
+                ) : null}
               </div>
             </div>
 
