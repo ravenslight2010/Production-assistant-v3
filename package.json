@@ -21,14 +21,15 @@
     "typecheck": "tsc -p client/tsconfig.json --noEmit",
     "build": "pnpm run generate:api && pnpm run typecheck && vite build --config client/vite.config.ts && pnpm run check:server",
     "check:server": "for file in server/*.mjs web/*.js; do node --check \"$file\" || exit; done",
-    "test": "node --test core/*.test.mjs server/*.test.mjs web/*.test.mjs agents/scripts/*.test.mjs",
-    "test:private-corpus": "V3_REQUIRE_PRIVATE_SOURCE_CORPUS=true node --test core/*.test.mjs server/*.test.mjs web/*.test.mjs agents/scripts/*.test.mjs",
+    "test": "node --test core/*.test.mjs server/*.test.mjs web/*.test.mjs agents/scripts/*.test.mjs scripts/audit-prod-ci.test.mjs",
+    "test:private-corpus": "V3_REQUIRE_PRIVATE_SOURCE_CORPUS=true node --test core/*.test.mjs server/*.test.mjs web/*.test.mjs agents/scripts/*.test.mjs scripts/audit-prod-ci.test.mjs",
     "corpus:manifest": "node scripts/private-corpus-manifest.mjs",
     "test:browser": "node --test e2e/*.test.mjs",
     "test:db": "bash db/run-local-tests.sh",
     "check:no-ai": "node scripts/check-no-ai.mjs",
     "check:research": "node scripts/check-research.mjs",
-    "audit:prod": "pnpm audit --prod --audit-level high"
+    "audit:prod": "pnpm audit --prod --audit-level high",
+    "audit:prod:ci": "node scripts/audit-prod-ci.mjs"
   },
   "dependencies": {
     "lucide-react": "1.79.0",
