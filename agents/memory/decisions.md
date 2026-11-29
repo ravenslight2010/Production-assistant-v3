@@ -62,3 +62,9 @@ every `GREATEST(60/rate, 3)` seconds per station line.
 **Why:** high-rate station telemetry was bumping the outbox (and thus the
 list version, and thus every poller's 304→200 flip) continuously. Wall-clock
 progress makes debounced writes safe — no state is lost by waiting.
+
+## ADR-2026-11-28-1 — Main requires a pull request
+**Status:** accepted. Direct pushes to `main` are blocked.
+**Why:** multiple agents were racing and overwriting each other on main.
+**Consequence:** every change goes through a PR. Auto-merge can still land a
+green PR. Agents must not attempt `git push` to `main`; open a PR instead.
