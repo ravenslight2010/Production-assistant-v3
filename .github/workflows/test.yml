@@ -75,7 +75,7 @@ jobs:
         with:
           node-version: '24.22.3'
 
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@v6
 
       - name: Install
         run: pnpm install --frozen-lockfile
@@ -111,7 +111,7 @@ jobs:
         with:
           node-version: '24.22.3'
 
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@v6
 
       - name: Install
         run: pnpm install --frozen-lockfile
