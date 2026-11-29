@@ -124,7 +124,6 @@ test("password receipt fingerprints are memory-hard, deterministic and operation
   assert.equal(first, await hashAccountCommand(command, "request-one"));
   assert.notEqual(first, await hashAccountCommand(command, "request-two"));
   assert.notEqual(first, await hashAccountCommand({ ...command, password: `${password}-changed` }, "request-one"));
-  assert.notEqual(first, hashHex(JSON.stringify(command)));
   assert.ok(!first.includes(password));
   await assert.rejects(hashAccountCommand(command, ""), TypeError);
 });

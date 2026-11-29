@@ -24,6 +24,20 @@ test("fork PRs and ordinary local calls cannot launch private execution", async 
     assert.equal(result.status, "BLOCKED");
   }
 });
+test("OIDC host lookalikes cannot receive an identity request", async () => {
+  for (const url of [
+    "https://pipelines.actions.githubusercontent.com.evil.test/token",
+    "https://actions.githubusercontent.com@evil.test/token",
+    "https://evil-actions.githubusercontent.com/token",
+    "http://pipelines.actions.githubusercontent.com/token",
+  ]) {
+    const result = await privateQualification(enabled, context, {
+      env: { ...env, ACTIONS_ID_TOKEN_REQUEST_URL: url },
+      fetchImpl: () => assert.fail("must not send identity credentials"),
+    });
+    assert.equal(result.status, "BLOCKED");
+  }
+});
 test("remote error details, parser paths and raw sensitive canaries never escape", async () => {
   const canary = "SYNTHETIC-sensitive-customer-filename.xlsx";
   for (const fetchImpl of [
@@ -44,7 +58,7 @@ test("only independently approved signed exact-revision qualification is accepte
     passed: 6, failed: 0, skipped: 0 };
   const receipt = { payload, signature: sign(null, Buffer.from(JSON.stringify(payload)), privateKey).toString("base64") };
   const result = await privateQualification(enabled, context, { env, fetchImpl: async (url) => (
-    String(url).includes("actions.githubusercontent.com")
+    new URL(url).hostname === "pipelines.actions.githubusercontent.com"
       ? { ok: true, json: async () => ({ value: "synthetic-oidc" }) }
       : { ok: true, text: async () => JSON.stringify(receipt) }
   ) });
