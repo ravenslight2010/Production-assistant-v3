@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { execFileSync } from "node:child_process";
-import { appendFileSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { envelope, evaluateReadiness, sourceContext } from "./readiness-evidence.mjs";
@@ -128,13 +128,34 @@ export function reportMarkdown(report) {
     "", "Physical-device, actual-environment and backup/restore/recovery approval remain separate.", "",
   ].join("\n");
 }
+export function collectEvidence(root) {
+  const evidence = [];
+  let visited = 0;
+  const visit = (directory, depth) => {
+    if (depth > 3) { evidence.push(null); return; }
+    for (const entry of readdirSync(directory, { withFileTypes: true })) {
+      if (++visited > 100) throw new Error("Evidence inventory exceeded its bound");
+      const file = path.join(directory, entry.name);
+      if (entry.isSymbolicLink()) { evidence.push(null); continue; }
+      if (entry.isDirectory()) { visit(file, depth + 1); continue; }
+      if (!entry.name.endsWith(".json") || (directory === root && entry.name.startsWith("report"))) continue;
+      try {
+        if (statSync(file).size > 32768) throw new Error("Oversized envelope");
+        evidence.push(JSON.parse(readFileSync(file)));
+      } catch { evidence.push(null); }
+    }
+  };
+  try { visit(root, 0); } catch { evidence.push(null); }
+  return evidence;
+}
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
   const contract = JSON.parse(readFileSync("readiness/contract.json"));
   const context = sourceContext();
   mkdirSync(".readiness-evidence", { recursive: true });
   if (process.argv[2] === "report") {
-    const files = readdirSync(".readiness-evidence").filter((f) => f.endsWith(".json") && !f.startsWith("report"));
-    const evidence = files.map((f) => { try { return JSON.parse(readFileSync(`.readiness-evidence/${f}`)); } catch { return null; } });
+    // Preserve artifact directories: flattening can silently overwrite duplicate
+    // same-named envelopes before the verifier sees them.
+    const evidence = collectEvidence(".readiness-evidence");
     const report = evaluateReadiness(evidence, contract, context);
     report.requiredGaps = contract.requiredGaps;
     const registry = JSON.parse(readFileSync("readiness/coverage.json"));

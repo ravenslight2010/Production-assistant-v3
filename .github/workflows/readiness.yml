@@ -157,7 +157,7 @@ jobs:
         uses: actions/download-artifact@v8
         with:
           pattern: readiness-lane-*-${{ github.run_id }}-${{ github.run_attempt }}
-          merge-multiple: true
+          merge-multiple: false
           path: .readiness-evidence/
       - name: Verify the complete readiness contract
         if: always()

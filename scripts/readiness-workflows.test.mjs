@@ -32,6 +32,7 @@ test("all public matrix members execute independently and retain exact-attempt e
   assert.match(publicWorkflow, /include-hidden-files: true/u);
   assert.match(publicWorkflow, /retention-days: 90/u);
   assert.match(read("readiness"), /pattern: readiness-lane-\*-\$\{\{ github.run_id \}\}-\$\{\{ github.run_attempt \}\}/u);
+  assert.match(read("readiness"), /merge-multiple: false/u);
 });
 test("existing stable test name remains and CodeQL upload identity is forwarded", () => {
   assert.match(read("test"), /name: test/u);

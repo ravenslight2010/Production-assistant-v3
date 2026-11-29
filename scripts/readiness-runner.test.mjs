@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { commandsFor, executeCommand, reportMarkdown, tapCounts } from "./readiness-runner.mjs";
+import { collectEvidence, commandsFor, executeCommand, reportMarkdown, tapCounts } from "./readiness-runner.mjs";
 import { inspectHostedSecurity } from "./readiness-security.mjs";
 import { pwaAssetProblems } from "./readiness-pwa.mjs";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 test("TAP count extraction retains skip identities and multiple suite totals", () => {
   assert.deepEqual(tapCounts("ok 1 - allowed # SKIP reason\n# pass 10\n# fail 0\n# pass 2\n# fail 1\n"),
     { passed: 12, failed: 1, skipped: ["allowed"] });
@@ -33,6 +35,19 @@ test("PWA assets need valid manifest semantics and local shell/worker/icons", ()
   assert.ok(pwaAssetProblems(manifest, () => false).length);
   assert.ok(pwaAssetProblems({ ...manifest, start_url: "//remote.example" }, () => true).length);
   assert.ok(pwaAssetProblems({ ...manifest, icons: [{ src: "/../private" }] }, () => true).length);
+});
+test("artifact collection preserves duplicate same-named lane reports", () => {
+  const root = mkdtempSync(path.join(tmpdir(), "v3-readiness-artifacts-"));
+  try {
+    for (const name of ["first-artifact", "second-artifact"]) {
+      mkdirSync(path.join(root, name));
+      writeFileSync(path.join(root, name, "public.json"), JSON.stringify({ lane: "public", status: "PASS" }));
+    }
+    writeFileSync(path.join(root, "report.json"), JSON.stringify({ oldReport: true }));
+    const evidence = collectEvidence(root);
+    assert.equal(evidence.filter((e) => e.lane === "public").length, 2);
+    assert.equal(evidence.length, 2);
+  } finally { rmSync(root, { recursive: true, force: true }); }
 });
 test("security checks inspect the exact SARIF upload and block a high finding", async () => {
   const contract = JSON.parse(readFileSync(new URL("../readiness/contract.json", import.meta.url)));
