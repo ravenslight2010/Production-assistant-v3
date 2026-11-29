@@ -27,9 +27,9 @@ and [Gotchas](../memory/gotchas.md) before changing browser launch or timing.
   failing job.
 - Keep Chromium-only visual comparisons explicit; preserve behavioral coverage
   on WebKit and Firefox.
-- Leave unrelated workflow policy alone. In particular, the existing production
-  dependency audit is advisory; do not silently turn that into a product-test
-  failure or use it to excuse another red step.
+- Leave unrelated workflow policy alone. The production dependency audit blocks
+  high/critical findings. Preserve that policy and do not use an audit result
+  to excuse another red step.
 
 ## 3. Verify in widening circles
 
@@ -52,8 +52,9 @@ update and confirm the published tree/commit before watching workflows.
 Watch every automatic workflow triggered by the published commit: `Test`,
 `Safari iOS`, `Android Chrome`, `PWA checks`, and `CodeQL` when applicable.
 `Repair` should skip after a successful `Test` run; that skip is expected.
-Windows 10/11 run automatically on `windows-latest` for pushes and pull requests
-to `main`; include their actual results. `Browser stability` is weekly/manual
+The reusable public workflow includes a native hosted Windows lane. Legacy
+Windows workflows are manual hosted checks, not self-hosted Windows 10/11
+qualification. `Browser stability` is weekly/manual
 and non-blocking for ordinary pull requests. `Staging smoke` runs only by manual
 dispatch against an explicitly supplied isolated staging HTTPS root. None of
 these lanes is physical-device evidence.

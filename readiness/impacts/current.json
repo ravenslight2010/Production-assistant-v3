@@ -1,0 +1,28 @@
+{
+  "version": "v3-impact/1",
+  "base": "44ba7e3b1d8e3de58d01dcb9993ed3b77945880e",
+  "entries": [
+    {
+      "capability": "readiness",
+      "sourceDigest": "8c39182a1532fbe7246cdd81cf6c5408d23cc835e8d99ec0760d37cd2bc95ca1",
+      "invariants": ["exact-revision", "fail-closed", "no-private-leak", "coverage-traceability"],
+      "tests": [
+        "scripts/readiness-evidence.test.mjs",
+        "scripts/readiness-coverage.test.mjs",
+        "scripts/readiness-private.test.mjs",
+        "scripts/readiness-runner.test.mjs",
+        "scripts/readiness-workflows.test.mjs"
+      ],
+      "mode": "extended",
+      "explanation": "Added negative evidence and matrix identity checks, signed private-receipt leak canaries, timeout/security tests and full-main workflow assertions. Ordinary PR automation preserves protected approval requirements. CodeQL retains main's established category; workflow lockstep and exact-upload tests reject wrong categories, revisions and tools while still blocking high findings. Infrastructure and incomplete qualification remain explicit blockers."
+    },
+    {
+      "capability": "api-auth",
+      "sourceDigest": "6b185ba3d4810d91f8085a0adf1702350ce6d32c85b491f22ce33abd25e8ef0a",
+      "invariants": ["memory-hard-password-receipts", "session-csrf"],
+      "tests": ["server/account-service.test.mjs"],
+      "mode": "extended",
+      "explanation": "Account receipt fingerprints now derive the complete command through bounded Argon2id instead of fast password digests. Fixed KDF vector, same-request replay, changed-input and request-domain separation assertions preserve idempotency without persisting a fast password oracle; wrong-current-password proof is a non-secret sentinel."
+    }
+  ]
+}

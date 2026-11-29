@@ -2,6 +2,10 @@
 
 Use before every commit or push and before describing a change as verified.
 
+For behavior, tests or CI changes, also follow
+[Maintain V3 readiness](readiness-maintenance.md). Public green checks do not
+replace protected workbook qualification or operational approval.
+
 ## Before editing
 
 ```sh

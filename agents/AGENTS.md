@@ -122,16 +122,24 @@ See [Run browser tests](skills/run-browser-tests.md) before changing a harness.
 
 ## Hosted checks and evidence limits
 
-`Test` runs syntax, generated-client parity, typecheck, unit tests, all three
-browser engines, database tests, and repository guards. Separate automatic
-workflows cover emulated WebKit mobile viewports, Chromium mobile viewports,
-PWA files, and CodeQL. `Repair` is expected to skip on successful `Test` runs.
-Windows 10/11 workflows run automatically on `windows-latest`; they are hosted
-browser checks, not physical-device qualification. `Browser stability` runs
-weekly or manually on Ubuntu WebKit and Windows Chromium without blocking
-ordinary pull requests. `Staging smoke` is manual-only, requires the `staging`
-environment and an explicit isolated HTTPS root URL, and performs read-only GET
-checks without credentials or deployment.
+Read [Maintain V3 readiness](skills/readiness-maintenance.md) for behavior,
+test, workflow, permission, import or migration changes. Full main readiness
+uses commit-bound lane evidence and required protected workbook qualification;
+see [the operator guide](../docs/readiness.md). Missing private infrastructure
+blocks qualification rather than becoming a synthetic-data pass.
+Ordinary PRs use automated coverage checks without a second maintainer's
+approval, as approved by the owner. Main/trusted qualification and protected
+private execution retain independent approval; a green PR is not full readiness.
+
+`Test` preserves the stable public check through reusable readiness lanes.
+Full main readiness adds exact-analysis security findings and protected private
+qualification. Native hosted Windows and macOS WebKit are explicitly labeled;
+legacy manual Windows workflows use hosted images, not specific Windows 10/11
+machines. Separate PR workflows retain mobile/PWA smoke coverage.
+`Browser stability` runs weekly or manually on Ubuntu WebKit and Windows
+Chromium without blocking ordinary pull requests. `Staging smoke` is manual-only,
+requires the `staging` environment and an explicit isolated HTTPS root URL,
+and performs read-only GET checks without credentials or deployment.
 Read [Browser and CI memory](memory/browser-and-ci.md) and
 [Repair hosted CI](skills/repair-hosted-ci.md) before changing these lanes.
 

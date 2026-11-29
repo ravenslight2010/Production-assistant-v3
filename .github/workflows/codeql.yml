@@ -1,15 +1,24 @@
 name: CodeQL
 
 on:
-  push:
-    branches: [main]
   pull_request:
     branches: [main]
+  workflow_call:
+    inputs:
+      revision:
+        required: true
+        type: string
+    outputs:
+      sarif-id:
+        description: Exact SARIF upload belonging to this workflow invocation
+        value: ${{ jobs.analyze.outputs.sarif-id }}
   schedule:
     - cron: '0 6 * * 1'
 
 jobs:
   analyze:
+    outputs:
+      sarif-id: ${{ steps.analyze.outputs.sarif-id }}
     runs-on: ubuntu-latest
     permissions:
       security-events: write
@@ -18,7 +27,15 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.revision || github.sha }}
+          persist-credentials: false
       - uses: github/codeql-action/init@v3
         with:
           languages: javascript-typescript
       - uses: github/codeql-action/analyze@v3
+        id: analyze
+        with:
+          wait-for-processing: true
+          # Preserve main's analysis identity so GitHub can compare PR findings.
+          category: .github/workflows/codeql.yml:analyze

@@ -1,0 +1,41 @@
+{
+  "version": "v3-readiness/2",
+  "publicPrReview": "automated",
+  "evidenceVersion": "v3-readiness-evidence/1",
+  "repository": "ravenslight2010/Production-assistant-v3",
+  "requiredLanes": ["contract", "public", "database", "chromium", "firefox", "webkit", "windows", "dependencies", "static-security", "coverage", "private-workbooks"],
+  "maxEvidenceAgeSeconds": 21600,
+  "publicReportRetentionDays": 90,
+  "failureRetentionDays": 14,
+  "privateController": {
+    "enabled": false,
+    "origin": null,
+    "audience": "v3-private-qualification",
+    "publicKey": null
+  },
+  "operationalApproval": "Not granted by this pipeline",
+  "publicPrivateCorpusSkips": [
+    "matches the complete external private corpus manifest",
+    "matches external private parser expectations and pinned workbook relationships",
+    "matches the deterministic combined projection for every canonical private source import",
+    "matches exact private expectations for every dough procedure and shipping guide",
+    "pins current non-schedule workbook versions used by the floor examples",
+    "matches exact private expectations for every schedule workbook"
+  ],
+  "nonChromiumVisualSkips": [
+    "QC dashboard matches its reviewed desktop Chromium baseline",
+    "QC dashboard matches its reviewed phone Chromium baseline",
+    "QC target manager matches its reviewed desktop Chromium baseline",
+    "QC target manager matches its reviewed phone Chromium baseline",
+    "QC reference manager matches its reviewed desktop Chromium baseline",
+    "QC reference manager matches its reviewed phone Chromium baseline",
+    "QC advisory checks match their reviewed desktop Chromium baseline",
+    "QC advisory checks match their reviewed phone Chromium baseline"
+  ],
+  "requiredGaps": [
+    {"id": "independent-review-controls", "owner": "repository-administrator", "reason": "Enforce required PR statuses and independent protected-qualification approval. Ordinary PR coverage intentionally uses automated checks without a second reviewer."},
+    {"id": "private-isolation-rehearsal", "owner": "repository-administrator", "reason": "Protected controller, independent exact-revision approval, network/filesystem isolation and cancellation cleanup require provisioning and witnessed rehearsal."},
+    {"id": "pwa-update-reconnect", "owner": "maintainer", "reason": "Offline-shell regression exists; explicit old-shell update handoff and reconnect command-deduplication qualification remains required."},
+    {"id": "supported-upgrade-rehearsal", "owner": "maintainer", "reason": "Fresh/repeated migration tests and transfer rehearsal exist; approved previous-release upgrade boundary needs qualification."}
+  ]
+}

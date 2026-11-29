@@ -1,0 +1,54 @@
+---
+name: readiness-maintenance
+description: Maintain V3 readiness coverage when changing APIs, migrations, imports, UI, workers, permissions, PWA behavior or GitHub checks.
+---
+
+# Maintain V3 readiness
+
+Read [the readiness operator guide](../../docs/readiness.md) before editing
+readiness policy or its execution lanes.
+
+## Change behavior and coverage together
+
+1. Fetch main and inspect the actual change base. Read
+   [the coverage register](../../readiness/coverage.json), not remembered counts.
+2. Identify the affected capability and invariants. Add focused assertions at
+   their source-of-truth layer. Keep mock browser evidence separate from actual
+   HTTP/PostgreSQL journeys and private-workbook qualification.
+3. Register any new/renamed suites and map new source areas. Do not remove tests
+   or change baseline/expectation files to make a red check green.
+4. Commit the behavior and tests, then use the exact base commit to print an
+   impact draft with `node scripts/readiness-coverage.mjs --impact --draft`.
+   Supply `READINESS_BASE` using the existing approved environment mechanism.
+5. Complete `readiness/impacts/current.json`: capability IDs, invariant IDs,
+   actual changed relevant tests and a concrete explanation. The digest binds
+   the declaration to the changed source; changing source again requires a new
+   digest. The draft is not an approved expectation or a substitute for tests.
+6. If existing coverage is sufficient, use `existing-coverage` and name the
+   exact assertions. Ordinary PRs use the owner's approved automated-only
+   policy: validate references/digests and explanations, not another person's
+   approval. `existing-reviewed` remains a compatible legacy name.
+7. Main/trusted full runs retain independent exact-head review for
+   review-dependent and policy/workflow/skip/security/baseline changes.
+   Protected private execution always requires independent approval. A green
+   public PR or local flag never grants it. Do not auto-regenerate baselines or
+   private expectations to hide failures.
+
+## Verify and report
+
+Run the relevant unit/integration suites, then inventory and impact validation.
+Use the registered CI lane for the affected boundary. Public checks force
+private-corpus skips; only the protected controller can qualify private data.
+
+Report the actual assessed commit, run/attempt, tested layers and remaining
+coverage gaps. Missing runners, failed scanners and unprovisioned private
+qualification are BLOCKED, never a pass or certification of production.
+
+## Protect private materials
+
+Never place a private workbook, manifest, parsed row, private path, raw failure
+message or signing key in GitHub, agent documentation, public logs or artifacts.
+Public CI receives only the signed allowlisted qualification envelope.
+
+See [the execution design](../../docs/superpowers/specs/2026-11-29-full-main-readiness-design.md)
+for the trust boundary and administrator prerequisites.

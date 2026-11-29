@@ -1,3 +1,9 @@
+# Readiness maintenance
+
+Migration changes also require the coverage/impact updates described in
+[Maintain V3 readiness](readiness-maintenance.md), plus real PostgreSQL evidence
+for the supported upgrade boundary. A public unit pass does not qualify SQL.
+
 # Skill: adding a SQL migration
 
 ## Files

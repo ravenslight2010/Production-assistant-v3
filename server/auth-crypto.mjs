@@ -69,6 +69,29 @@ export async function hashPassword(password) {
   }
 }
 
+// Receipts also persist a password-derived value. A fast digest there would
+// bypass the cost of the randomly salted login hash if receipt rows leaked.
+// Use the same memory-hard KDF, with an operation-specific deterministic salt
+// so exact retries remain idempotent across processes and restarts.
+export async function hashAccountCommand(command, requestId) {
+  const message = JSON.stringify(command);
+  if (typeof message !== "string" || !message.length || message.length > 4096
+    || typeof requestId !== "string" || !requestId.length || requestId.length > 200) {
+    throw new TypeError("A bounded account command and request identity are required.");
+  }
+  if (activePasswordChecks >= MAX_ACTIVE_PASSWORD_CHECKS) {
+    throw new V3AuthError(429, "Password processing is temporarily busy. Wait briefly and try again.", 1);
+  }
+  activePasswordChecks += 1;
+  try {
+    const salt = createHash("sha256").update(`v3-account-receipt-v1\0${requestId}`, "utf8").digest().subarray(0, 16);
+    const derived = await derivePasswordHash(message, salt);
+    return derived.toString("hex");
+  } finally {
+    activePasswordChecks -= 1;
+  }
+}
+
 export async function verifyPassword(password, encodedHash) {
   if (
     typeof password !== "string"

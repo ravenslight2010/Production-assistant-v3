@@ -1,3 +1,10 @@
+# Readiness maintenance
+
+When adding or changing browser coverage, update the
+[readiness coverage register](../../readiness/coverage.json) and follow
+[Maintain V3 readiness](readiness-maintenance.md). Preserve reviewed skip rules
+and keep mocked, actual database, emulated and physical evidence distinct.
+
 # Skill: run and change browser tests
 
 Use this before editing `e2e/`, browser-related CI, visual baselines, or
