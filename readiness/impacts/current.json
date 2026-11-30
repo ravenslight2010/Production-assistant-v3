@@ -3,8 +3,20 @@
   "base": "603ab00e7b0b832937bfb25cbad78b76bfc572d4",
   "entries": [
     {
+      "capability": "client",
+      "sourceDigest": "f84d2869b65ac7d485d0917b45ed8be864bddb4e154dbfa98d338b62bbfe99dd",
+      "invariants": [
+        "accessible-keyboard"
+      ],
+      "tests": [
+        "e2e/schedule.browser.test.mjs"
+      ],
+      "mode": "existing-coverage",
+      "explanation": "The dark destructive-text color now clears WCAG contrast on schedule cards; the existing schedule browser journey runs the contrast check."
+    },
+    {
       "capability": "readiness",
-      "sourceDigest": "8cc6c6b07c1b3c3b21ed8d03f6306809ae9a0e4b2e6af51d4cfdae5e1ab79adc",
+      "sourceDigest": "78860dfd327cdd4b3bd70e9b8948c10c7142a509e37455489852fa9c3c2475a8",
       "invariants": [
         "exact-revision",
         "fail-closed",
@@ -13,12 +25,13 @@
       ],
       "tests": [
         "scripts/readiness-private.test.mjs",
+        "scripts/readiness-coverage.test.mjs",
         "scripts/readiness-evidence.test.mjs",
         "scripts/readiness-runner.test.mjs",
         "scripts/readiness-workflows.test.mjs"
       ],
       "mode": "extended",
-      "explanation": "Private importer failures now report only allowlisted category codes and bounded missing/hash counts, distinguishing capacity and floor-example issues without filenames or workbook values. Regression checks reject injected diagnostic keys and preserve fail-closed qualification."
+      "explanation": "Private importer failures now report only allowlisted category codes and bounded missing/hash counts, and stylesheet changes enter the client coverage map. Regression checks reject injected diagnostic keys and ensure CSS edits require declared coverage."
     }
   ]
 }
