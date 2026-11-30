@@ -1,0 +1,14 @@
+title = "Production Assistant V3 secret scanning"
+
+[extend]
+useDefault = true
+
+[[rules]]
+id = "generic-api-key"
+
+    [[rules.allowlists]]
+    description = "The reviewed SQL source checksum is not a credential."
+    condition = "AND"
+    regexTarget = "line"
+    regexes = ['''RUNTIME_ACCESS_SHA256\s*=\s*"[0-9a-f]{64}"''']
+    paths = ['''^db/development-activation\.mjs$''']

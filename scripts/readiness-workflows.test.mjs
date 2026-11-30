@@ -128,6 +128,18 @@ test("all public matrix members execute independently and retain exact-attempt e
   assert.match(read("readiness"), /pattern: readiness-lane-\*-\$\{\{ github.run_id \}\}-\$\{\{ github.run_attempt \}\}/u);
   assert.match(read("readiness"), /merge-multiple: false/u);
 });
+
+test("Gitleaks exception is limited to the reviewed SQL checksum line", () => {
+  const config = readFileSync(new URL("../.gitleaks.toml", import.meta.url), "utf8");
+  assert.match(config, /\[extend\]\s*\nuseDefault = true/u);
+  assert.match(config, /\[\[rules\]\]\s*\nid = "generic-api-key"/u);
+  assert.match(config, /condition = "AND"/u);
+  assert.match(config, /regexTarget = "line"/u);
+  assert.ok(config.includes(String.raw`RUNTIME_ACCESS_SHA256\s*=\s*"[0-9a-f]{64}"`));
+  assert.ok(config.includes(String.raw`^db/development-activation\.mjs$`));
+  assert.doesNotMatch(config, /commits\s*=|gitleaks:allow/u);
+});
+
 test("existing stable test name remains and CodeQL upload identity is forwarded", () => {
   assert.match(read("test"), /name: test/u);
   assert.match(read("test"), /workflow_call:/u);
