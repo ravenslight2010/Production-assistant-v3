@@ -4,7 +4,7 @@
   "entries": [
     {
       "capability": "readiness",
-      "sourceDigest": "8d5f1d1320cee193600daa2f3319d1d0c928930e2a1f8facd42439fb0bd6be7b",
+      "sourceDigest": "ab60b24a25883ada39859a321ce1293be6dec9f79b9f0f88b25d8e63b91eacf6",
       "invariants": [
         "fail-closed",
         "coverage-traceability"
