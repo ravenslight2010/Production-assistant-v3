@@ -865,8 +865,13 @@ test("QC upcoming planning keeps separate lists, review history, exact retry, co
   await page.getByRole("tab", { name: "Upcoming & review", exact: true }).click();
   await page.getByLabel("Production date", { exact: true }).fill("2035-05-01");
   editor = page.locator('form[aria-label="label QC planning editor"]');
-  await page.getByRole("textbox", { name: "Reviewer list notes", exact: true }).waitFor();
-  assert.equal(await page.getByRole("textbox", { name: "Reviewer list notes", exact: true }).inputValue(), "Upcoming outer labels");
+  const restoredNotes = page.getByRole("textbox", { name: "Reviewer list notes", exact: true });
+  await restoredNotes.waitFor();
+  await page.waitForFunction(() => {
+    const field = document.querySelector('form[aria-label="label QC planning editor"] textarea');
+    return field instanceof HTMLTextAreaElement && field.value === "Upcoming outer labels";
+  });
+  assert.equal(await restoredNotes.inputValue(), "Upcoming outer labels");
   assert.match(await editor.locator("article").first().innerText(), /Committed import/);
 
   await page.getByRole("combobox", { name: "Saved list", exact: true }).selectOption("new");
