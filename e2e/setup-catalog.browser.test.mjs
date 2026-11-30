@@ -375,6 +375,7 @@ async function installSetupApi(context, baseUrl, {
       assert.ok([
         "synthetic workbook bytes",
         "synthetic workbook revision omitting saved setup",
+        "synthetic workbook revision with changed setup value",
         "synthetic decimal sauce workbook",
       ].includes(workbookText));
       if (body.family === "cheese-mix-specs") {
@@ -392,6 +393,15 @@ async function installSetupApi(context, baseUrl, {
           fileSha256: "f".repeat(64), sourceRows: 1, proposedRows: 1, skippedRows: 0, unresolvedRows: [],
           records: [{ source: "revision-2.xlsx / Profiles / row 2", targetFamily: "run-templates", record: {
             code: "SOURCE-A", name: "Source A", data: { brand: "Brand", flavor: "Original", values: { targetDoughballWeight: 5 } },
+          }, sourceDetails: { cells: { A2: "SOURCE-A", B2: "Source A" } } }],
+        });
+      }
+      if (body.fileName === "revision-3.xlsx") {
+        return json(route, {
+          family: body.family, targetFamily: "run-templates", parserVersion: "v1-source-import/2",
+          fileSha256: "e".repeat(64), sourceRows: 1, proposedRows: 1, skippedRows: 0, unresolvedRows: [],
+          records: [{ source: "revision-3.xlsx / Profiles / row 2", targetFamily: "run-templates", record: {
+            code: "SOURCE-A", name: "Source A", data: { brand: "Brand", flavor: "Original", values: { targetDoughballWeight: 8 } },
           }, sourceDetails: { cells: { A2: "SOURCE-A", B2: "Source A" } } }],
         });
       }
@@ -730,6 +740,55 @@ test("applying a workbook revision preserves a saved setup row omitted from its 
   await page.getByText(/1 setup rows created and 0 updated\./).waitFor();
   assert.deepEqual(api.appliedRecords.get(savedSetup.code), savedSetup);
   assert.equal(api.appliedRecords.get("SOURCE-A").data.values.targetDoughballWeight, 5);
+  assert.deepEqual(errors, []);
+  await context.close();
+});
+
+test("a changed workbook hash gets a new review and only its explicit Apply changes setup", { timeout: 90_000 }, async (t) => {
+  const baseUrl = await serveDist(t);
+  const context = await openBrowser(t);
+  const api = await installSetupApi(context, baseUrl);
+  const page = await context.newPage();
+  const errors = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  await page.goto(`${baseUrl}/#setup`);
+  await page.getByLabel("Source workbook family", { exact: true }).selectOption("spec-sheets");
+
+  async function stageRevision(fileName, bytes) {
+    await page.getByLabel("Source workbook file", { exact: true }).setInputFiles({
+      name: fileName,
+      mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+      buffer: Buffer.from(bytes),
+    });
+    await expect(page.getByRole("button", { name: "Preview workbook", exact: true })).toBeEnabled();
+    await page.getByRole("button", { name: "Preview workbook", exact: true }).click();
+    await page.getByText(/Deterministic preview loaded\. Nothing has been staged or applied/).waitFor();
+    const candidate = page.getByRole("article", { name: "Source record 1", exact: true });
+    await candidate.getByLabel("Reviewed and confirmed", { exact: true }).check();
+    await page.getByRole("button", { name: "Stage reviewed source records", exact: true }).click();
+    await page.getByText(/Reviewed source records staged\. Review the stored records/).waitFor();
+  }
+
+  await stageRevision("revision-2.xlsx", "synthetic workbook revision omitting saved setup");
+  assert.equal(api.imports.size, 1);
+  assert.equal(api.appliedRecords.size, 0, "the first source hash remains staged and unapplied");
+  assert.equal(api.imports.get(IMPORT_ID).sourceSummary.sourceSha256, "f".repeat(64));
+
+  await stageRevision("revision-3.xlsx", "synthetic workbook revision with changed setup value");
+  assert.equal(api.imports.size, 2, "a changed source hash creates a distinct canonical review");
+  assert.equal(api.imports.get(SECOND_IMPORT_ID).sourceSummary.sourceSha256, "e".repeat(64));
+  assert.equal(api.imports.get(IMPORT_ID).status, "staged", "the prior version is not silently applied or rewritten");
+  assert.equal(api.imports.get(SECOND_IMPORT_ID).status, "staged");
+  assert.equal(api.appliedRecords.size, 0, "staging the changed workbook still does not mutate setup");
+  assert.equal([...api.requests.values()][1].sourceSummary.sourceSha256, "e".repeat(64));
+  const review = page.getByRole("region", { name: "Setup import review", exact: true });
+  assert.match(await review.getByLabel("Values for SOURCE-A", { exact: true }).textContent(), /8/u);
+
+  await review.getByRole("button", { name: "Apply reviewed import", exact: true }).click();
+  await page.getByText(/1 setup rows created and 0 updated\./).waitFor();
+  assert.equal(api.appliedRecords.get("SOURCE-A").data.values.targetDoughballWeight, 8);
+  assert.equal(api.imports.get(IMPORT_ID).status, "staged", "only the explicitly selected changed version was applied");
+  assert.equal(api.imports.get(SECOND_IMPORT_ID).status, "applied");
   assert.deepEqual(errors, []);
   await context.close();
 });

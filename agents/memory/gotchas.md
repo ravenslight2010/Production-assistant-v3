@@ -182,3 +182,19 @@ trusting rig state or reporting stress numbers. `agents/scripts/smoke.mjs`
 runs this check first for exactly this reason. See
 [Run the stress rig](../skills/run-the-stress-rig.md) for the worker start
 command and the 503 field-by-field reading.
+
+## 15. Static SQL fixture dates can collide with dynamic test dates
+
+**What happened:** a fixed `2026-12-01` substitution overlay shared the test
+transaction with another fixture using “tomorrow.” On 2026-11-30, the second
+fixture received a revision conflict instead of applying its rule; it did not
+assert the command outcome, so the later completed-run assertion misleadingly
+reported that the effective product was lost.
+
+**Why:** Database test files share a transaction and facility state. A date
+boundary can turn a fixture's command into a conflict and make a later assertion
+point at the wrong layer.
+
+**How to apply:** Keep SQL fixture dates separate from dynamically computed
+“today” or “tomorrow” dates, and assert expected mutation outcomes before
+testing downstream effects.

@@ -7,7 +7,7 @@ DO $$
 DECLARE
   v_facility uuid;
   v_actor uuid := '18000000-0000-4000-8000-000000000001';
-  v_date date := '2026-12-01';
+  v_date date := '2000-01-01';
   v_semolina uuid := '18000000-0000-4000-8000-000000000011';
   v_mozzarella uuid := '18000000-0000-4000-8000-000000000012';
   v_rule uuid;
@@ -216,6 +216,7 @@ BEGIN
   v_result := v3.apply_substitution_command(v_facility,v_actor,v_today,'0018-complete-rule',repeat('4',64),0,
     jsonb_build_object('type','upsert','rule',jsonb_build_object('id',NULL,'ingredient','Completion Flour','action','swap',
       'substituteProductId',v_semolina,'quantity','3')));
+  ASSERT v_result->>'outcome'='accepted', 'completion substitution rule should save';
   v_result := v3.apply_run_lifecycle_command(v_facility,v_run,v_actor,'0018-complete-start',repeat('5',64),'start',0);
   ASSERT v_result->>'outcome'='accepted', 'completion fixture should start';
   INSERT INTO v3.run_station_progress(facility_id,run_id,station_key,status,progress,updated_at)

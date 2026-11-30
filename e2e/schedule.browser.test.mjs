@@ -28,6 +28,18 @@ const CATALOG = {
   productionStartTime: "06:00",
   timeZone: "America/Chicago",
 };
+const IMPORT_PREVIEW_ROWS = [{
+  rowNumber: 2,
+  sheet: "Plan",
+  date: null,
+  brand: "Reviewed",
+  flavor: "Pizza",
+  targetCases: 8,
+  notes: "Synthetic PO",
+  sourceCells: { brand: "A2", flavor: "B2", targetCases: "C2" },
+  sourceRow: 2,
+  importRunId: IMPORT_RUN_ID,
+}];
 
 async function serveDist(t) {
   const server = createServer(async (request, response) => {
@@ -66,7 +78,11 @@ function json(route, body, status = 200) {
   return route.fulfill({ status, contentType: "application/json", headers: { "Cache-Control": "no-store" }, body: JSON.stringify(body) });
 }
 
-async function installScheduleApi(context, baseUrl, { manager = true } = {}) {
+async function installScheduleApi(context, baseUrl, {
+  manager = true,
+  catalog = CATALOG,
+  previewRows = IMPORT_PREVIEW_ROWS,
+} = {}) {
   const schedules = new Map();
   const receipts = new Map();
   const commands = [];
@@ -111,7 +127,7 @@ async function installScheduleApi(context, baseUrl, { manager = true } = {}) {
     if (path === "/api/v3/schedules/substitution-products" && method === "GET") return json(route, { products: [] });
     if (path === "/api/v3/schedules/catalog" && method === "GET") {
       scheduleRequests.push(path);
-      return json(route, CATALOG);
+      return json(route, catalog);
     }
     if (path === "/api/v3/schedules" && method === "GET") {
       scheduleRequests.push(path);
@@ -127,18 +143,7 @@ async function installScheduleApi(context, baseUrl, { manager = true } = {}) {
           fileName: body.fileName,
           source: { fileName: body.fileName, sha256: "c".repeat(64), parserVersion: "v1-schedule-import/1" },
           multiDay: false,
-          rows: [{
-            rowNumber: 2,
-            sheet: "Plan",
-            date: null,
-            brand: "Reviewed",
-            flavor: "Pizza",
-            targetCases: 8,
-            notes: "Synthetic PO",
-            sourceCells: { brand: "A2", flavor: "B2", targetCases: "C2" },
-            sourceRow: 2,
-            importRunId: IMPORT_RUN_ID,
-          }],
+          rows: previewRows,
           errors: [],
           skipped: [],
         },
@@ -427,6 +432,92 @@ test("React schedule confirms commands, exact retry, conflicts, import review, a
   if (process.env.V3_BROWSER_CAPTURE_SCREENSHOTS !== "0") {
     await page.screenshot({ path: "/tmp/v3-schedule-phone.png", fullPage: true });
   }
+  assert.deepEqual(errors, []);
+  await context.close();
+});
+
+test("schedule import leaves ambiguous and unavailable catalog links for explicit manager selection", { timeout: 60_000 }, async (t) => {
+  const baseUrl = await serveDist(t);
+  const { context } = await openBrowser(t);
+  const api = await installScheduleApi(context, baseUrl, {
+    catalog: {
+      products: [
+        { code: "PIZZA-A", name: "Reviewed Pizza", productionSetups: [{ code: "LINE-A", name: "Line A" }] },
+        { code: "PIZZA-B", name: "Reviewed Pizza", productionSetups: [{ code: "LINE-B", name: "Line B" }] },
+      ],
+      templates: [
+        { code: "TEMPLATE-A", name: "Standard A", brand: "Reviewed", flavor: "Pizza", values: {} },
+        { code: "TEMPLATE-B", name: "Standard B", brand: "Reviewed", flavor: "Pizza", values: {} },
+      ],
+      productionStartTime: "06:00",
+      timeZone: "America/Chicago",
+    },
+    previewRows: [
+      ...IMPORT_PREVIEW_ROWS,
+      {
+        rowNumber: 3,
+        sheet: "Plan",
+        date: null,
+        brand: "Not In Catalog",
+        flavor: "Flavor",
+        targetCases: 4,
+        notes: "Unmatched synthetic row",
+        sourceCells: { brand: "A3", flavor: "B3", targetCases: "C3" },
+        sourceRow: 3,
+        importRunId: "74000000-0000-4000-8000-000000000098",
+      },
+    ],
+  });
+  const page = await context.newPage();
+  const errors = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  await page.goto(`${baseUrl}/#schedule`);
+  await page.getByRole("heading", { name: "Production schedule", exact: true }).waitFor();
+  await page.getByLabel("Production date", { exact: true }).fill(DATE);
+  await page.getByLabel("Schedule workbook", { exact: true }).setInputFiles({
+    name: "synthetic-schedule.xlsx",
+    mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    buffer: Buffer.from("synthetic workbook bytes"),
+  });
+  await page.getByRole("button", { name: "Review workbook" }).click();
+  await page.getByText(/Workbook reviewed\. Nothing has been staged or applied/).waitFor();
+
+  const ambiguousRow = page.getByRole("article", { name: "Import review row 2", exact: true });
+  const unmatchedRow = page.getByRole("article", { name: "Import review row 3", exact: true });
+  assert.equal(await ambiguousRow.locator("label").filter({ hasText: "Product · 2 exact matches; choose one" }).count(), 1);
+  assert.equal(await ambiguousRow.locator("label").filter({ hasText: "Run template · choose manually" }).count(), 1);
+  assert.equal(await ambiguousRow.getByLabel(/Product ·/).inputValue(), "");
+  assert.equal(await ambiguousRow.getByLabel(/Run template ·/).inputValue(), "");
+  assert.equal(await unmatchedRow.locator("label").filter({ hasText: "Product · choose manually" }).count(), 1);
+  assert.equal(await unmatchedRow.locator("label").filter({ hasText: "Run template · choose manually" }).count(), 1);
+  assert.equal(await unmatchedRow.getByLabel(/Product ·/).inputValue(), "");
+  assert.equal(await unmatchedRow.getByLabel(/Run template ·/).inputValue(), "");
+
+  const stageButton = page.getByRole("button", { name: "Stage 2 reviewed row(s) without changing schedules", exact: true });
+  await stageButton.click();
+  await page.getByRole("alert").filter({
+    hasText: "Review row 2: Choose a product, production setup, run template, and target cases.",
+  }).waitFor();
+  assert.equal(api.importRequests.length, 0, "ambiguous and unavailable links must not reach staging");
+  assert.equal(api.getSchedule(DATE).runs.length, 0, "preview and failed validation must not change the plan");
+
+  await ambiguousRow.getByLabel(/Product ·/).selectOption("PIZZA-B");
+  await ambiguousRow.getByLabel("Production setup for import row 2", { exact: true }).selectOption("LINE-B");
+  await ambiguousRow.getByLabel(/Run template ·/).selectOption("TEMPLATE-B");
+  await unmatchedRow.getByLabel(/Product ·/).selectOption("PIZZA-A");
+  await unmatchedRow.getByLabel("Production setup for import row 3", { exact: true }).selectOption("LINE-A");
+  await unmatchedRow.getByLabel(/Run template ·/).selectOption("TEMPLATE-A");
+  await stageButton.click();
+  await page.getByTestId("canonical-schedule-import").waitFor();
+  assert.deepEqual(api.importRequests.at(-1).body.runs.map((run) => ({
+    productCode: run.productCode,
+    productionSetupCode: run.productionSetupCode,
+    runTemplateCode: run.runTemplateCode,
+  })), [
+    { productCode: "PIZZA-B", productionSetupCode: "LINE-B", runTemplateCode: "TEMPLATE-B" },
+    { productCode: "PIZZA-A", productionSetupCode: "LINE-A", runTemplateCode: "TEMPLATE-A" },
+  ]);
+  assert.equal(api.getSchedule(DATE).runs.length, 0, "staging reviewed links must not apply schedule rows");
   assert.deepEqual(errors, []);
   await context.close();
 });
