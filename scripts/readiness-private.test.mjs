@@ -100,6 +100,20 @@ test("assertions, skips, missing totals, partial execution and raw errors never 
     }
   } finally { rmSync(parent, { recursive: true, force: true }); }
 });
+test("private assertion failures expose allowlisted suite numbers but never titles or private diagnostics", async () => {
+  const output = [
+    `not ok 2 - ${contract.publicPrivateCorpusSkips[1]}`,
+    `not ok 6 - ${contract.publicPrivateCorpusSkips[5]} ${canary}`,
+    "# pass 4", "# fail 2", "# skipped 0",
+  ].join("\n");
+  const result = await privateQualification(policy, context, {
+    ...defaults, sandbox: async () => ({ exit: 1, blocked: false, durationMs: 1, output }),
+  });
+  assert.equal(result.status, "FAIL");
+  assert.equal(result.reason, "private-workbook-assertions-failed-suite-2-suite-6");
+  assert.equal(JSON.stringify(result).includes(contract.publicPrivateCorpusSkips[1]), false);
+  assert.equal(JSON.stringify(result).includes(canary), false);
+});
 test("cancellation aborts retrieval and cleans up its scratch directory", async () => {
   let directory;
   const result = await privateQualification(policy, context, { ...defaults,
