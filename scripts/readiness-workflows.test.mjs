@@ -1,8 +1,67 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { CODEQL_CATEGORY } from "./readiness-security.mjs";
 const read = (name) => readFileSync(new URL(`../.github/workflows/${name}.yml`, import.meta.url), "utf8");
+const readAutoMergeEvaluator = () => {
+  const match = read("auto-merge").match(/node --input-type=module <<'CHECKS'\n([\s\S]*?)\n\s+CHECKS\n/u);
+  assert.ok(match, "auto-merge workflow must keep its check evaluator inline and testable");
+  return match[1];
+};
+const runAutoMergeEvaluator = (checksJson) =>
+  spawnSync(process.execPath, ["--input-type=module", "-e", readAutoMergeEvaluator()], {
+    encoding: "utf8",
+    env: { ...process.env, CHECKS_JSON: checksJson },
+  });
+
+test("auto-merge accepts skipped advisory checks but ignores its own pending check", () => {
+  const workflow = read("auto-merge");
+  assert.match(workflow, /gh pr checks "\$PR_URL" --json name,state,conclusion 2>\/dev\/null \|\| true/u);
+  assert.doesNotMatch(workflow, /--json name,state,conclusion[^\n]*\|\| echo 1/u);
+
+  const result = runAutoMergeEvaluator(
+    JSON.stringify([
+      { name: "test", state: "SUCCESS", conclusion: "success" },
+      { name: "CodeRabbit", state: "SKIPPED", conclusion: "skipped" },
+      { name: "auto-merge", state: "IN_PROGRESS", conclusion: null },
+    ]),
+  );
+  assert.equal(result.status, 0, result.stderr);
+});
+
+test("auto-merge blocks failed, incomplete, and unknown check results", () => {
+  for (const conclusion of ["failure", "cancelled", "timed_out", "action_required", "stale", "startup_failure"]) {
+    const result = runAutoMergeEvaluator(
+      JSON.stringify([
+        { name: "test", state: "SUCCESS", conclusion: "success" },
+        { name: "other-check", state: "COMPLETED", conclusion },
+      ]),
+    );
+    assert.notEqual(result.status, 0, `${conclusion} must block merging`);
+  }
+
+  for (const check of [
+    { name: "incomplete-check", state: "IN_PROGRESS", conclusion: null },
+    { name: "unknown-check", state: "COMPLETED", conclusion: "unknown" },
+  ]) {
+    const result = runAutoMergeEvaluator(JSON.stringify([{ name: "test", conclusion: "success" }, check]));
+    assert.notEqual(result.status, 0, `${check.name} must block merging`);
+  }
+});
+
+test("auto-merge fails closed on invalid, empty, or self-only check results", () => {
+  for (const checksJson of [
+    "not-json",
+    "[]",
+    JSON.stringify([{ name: "auto-merge", state: "IN_PROGRESS", conclusion: null }]),
+    JSON.stringify([{ state: "SUCCESS", conclusion: "success" }]),
+  ]) {
+    const result = runAutoMergeEvaluator(checksJson);
+    assert.notEqual(result.status, 0, `${checksJson} must block merging`);
+  }
+});
+
 test("main always requests full readiness without path filtering or cancelling older commits", () => {
   const main = read("readiness");
   assert.match(main, /push:\s*\n\s+branches: \[main\]/u);
