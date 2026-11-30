@@ -26,6 +26,10 @@ const run = {
   inventoryConsumption: null, pauseIntervals: [], stationProgress: {},
 };
 const REVIEWER_ID = "77000000-0000-4000-8000-000000000003";
+const PLANNING_RUN_A = "77000000-0000-4000-8000-000000000011";
+const PLANNING_RUN_B = "77000000-0000-4000-8000-000000000012";
+const PLANNING_IMPORT = "77000000-0000-4000-8000-000000000013";
+const PLANNING_STAFF = STAFF_ID;
 const initialTarget = {
   targetKey: "browser-dough-weight", kind: "weight", unit: "g", minimum: "400", maximum: "500",
   active: true, revision: 1, updatedBy: STAFF_ID, updatedAt: "2035-05-01T12:00:00.000Z",
@@ -79,7 +83,8 @@ async function serveDist(t) {
 async function openBrowser(t) {
   const browserType = { webkit, firefox }[process.env.BROWSER] || chromium;
   const args = browserType === chromium ? ["--no-sandbox"] : [];
-  const browser = await browserType.launch({ headless: true, args });
+  const executablePath = browserType === chromium ? process.env.CHROMIUM_PATH : undefined;
+  const browser = await browserType.launch({ headless: true, args, ...(executablePath ? { executablePath } : {}) });
   t.after(() => browser.close());
   return browser;
 }
@@ -99,6 +104,9 @@ async function installQcApi(context, baseUrl, { access = "manager" } = {}) {
   let loseNextLabel = false;
   let loseNextComponent = false;
   let denyNextSelfVerification = false;
+  let loseNextPlanning = false;
+  let planningLists = [];
+  const planningReceipts = new Map();
   let actorId = STAFF_ID;
   let nextRecord = 1;
   const capabilities = access === "manager" ? ["record-qc", "manage-qc"] : access === "recorder" ? ["record-qc"] : [];
@@ -148,6 +156,108 @@ async function installQcApi(context, baseUrl, { access = "manager" } = {}) {
     if (pathname === "/api/v3/runs" && request.method() === "GET") {
       reads.push(pathname);
       return json(route, { runs: [run] });
+    }
+    if (pathname === "/api/v3/qc/planning" && request.method() === "GET") {
+      const productionDate = new URL(request.url()).searchParams.get("productionDate");
+      reads.push(`${pathname}?${productionDate}`);
+      const hasSources = productionDate === run.productionDate;
+      return json(route, {
+        productionDate,
+        schedule: { revision: hasSources ? 3 : 0, runs: hasSources ? [
+          { runId: PLANNING_RUN_A, productCode: "PIZZA-A", productionSetupCode: "LINE-A", targetCases: 20,
+            recipes: [{ code: "DOUGH", name: "Reviewed dough" }, { code: "SAUCE", name: "Reviewed sauce" }] },
+          { runId: PLANNING_RUN_B, productCode: "PIZZA-B", productionSetupCode: "LINE-B", targetCases: 10,
+            recipes: [{ code: "CHEESE", name: "Reviewed cheese" }] },
+        ] : [] },
+        committedImports: hasSources ? [{ importId: PLANNING_IMPORT, fileName: "synthetic-schedule.xlsx",
+          rowCount: 2, status: "applied", createdAt: "2035-04-30T12:00:00.000Z" }] : [],
+        lists: structuredClone(planningLists.filter((list) => list.productionDate === productionDate)),
+      });
+    }
+    if (pathname === "/api/v3/qc/planning/review" && request.method() === "GET") {
+      const url = new URL(request.url());
+      const productionDate = url.searchParams.get("productionDate");
+      const kind = url.searchParams.get("kind");
+      const state = url.searchParams.get("state");
+      const query = (url.searchParams.get("query") ?? "").trim().toLowerCase();
+      const items = planningLists.filter((list) => list.productionDate === productionDate && (!kind || list.kind === kind))
+        .flatMap((list) => list.items.map((item) => ({ ...structuredClone(item), listId: list.listId,
+          productionDate, kind: list.kind, listRevision: list.revision })))
+        .filter((item) => (!state || (item.currentReview?.state ?? "pending") === state)
+          && (!query || `${item.sourceLabel} ${item.notes} ${item.currentReview?.notes ?? ""}`.toLowerCase().includes(query)));
+      return json(route, { productionDate, items });
+    }
+    if (pathname === "/api/v3/qc/planning" && request.method() === "POST") {
+      const body = request.postDataJSON();
+      writes.push({ pathname, body });
+      const bytes = JSON.stringify(body);
+      const prior = planningReceipts.get(body.requestId);
+      if (prior) {
+        if (prior.bytes !== bytes) return json(route, { error: "Request-ID reuse" }, 400);
+        return json(route, { ...prior.response, replayed: true });
+      }
+      const existing = planningLists.find((list) => list.listId === body.listId) ?? null;
+      if ((existing?.revision ?? 0) !== body.expectedRevision
+        || (existing && (existing.productionDate !== body.details.productionDate || existing.kind !== body.details.kind))) {
+        return json(route, { outcome: "conflict", replayed: false, list: structuredClone(existing) }, 409);
+      }
+      const revision = body.expectedRevision + 1;
+      const timestamp = `2035-05-01T16:${String(revision).padStart(2, "0")}:00.000Z`;
+      const previousItems = new Map((existing?.items ?? []).map((item) => [item.itemId, item]));
+      const activeItems = body.details.items.map((item, position) => {
+        const priorItem = previousItems.get(item.itemId);
+        const applied = item.sourceKind === "applied-recipe";
+        return {
+          itemId: item.itemId, position, active: true, sourceKind: item.sourceKind,
+          scheduleRunId: item.scheduleRunId, recipeCode: item.recipeCode, importId: item.importId,
+          sourceLabel: applied ? `${item.scheduleRunId === PLANNING_RUN_A ? "PIZZA-A" : "PIZZA-B"} · ${item.recipeCode}`
+            : "synthetic-schedule.xlsx · 2 scheduled runs · applied",
+          sourceCount: applied ? null : 2, notes: item.notes,
+          currentReview: structuredClone(priorItem?.currentReview ?? null), reviews: structuredClone(priorItem?.reviews ?? []),
+        };
+      });
+      const retained = (existing?.items ?? []).filter((item) => !activeItems.some((active) => active.itemId === item.itemId))
+        .map((item) => ({ ...structuredClone(item), active: false }));
+      const list = {
+        listId: body.listId, productionDate: body.details.productionDate, kind: body.details.kind,
+        revision, notes: body.details.notes, createdBy: existing?.createdBy ?? PLANNING_STAFF,
+        createdAt: existing?.createdAt ?? timestamp, updatedBy: actorId, updatedAt: timestamp,
+        items: [...activeItems, ...retained],
+      };
+      planningLists = existing ? planningLists.map((item) => item.listId === list.listId ? list : item)
+        : [...planningLists, list];
+      const response = { outcome: "accepted", replayed: false, list: structuredClone(list) };
+      planningReceipts.set(body.requestId, { bytes, response });
+      if (loseNextPlanning) {
+        loseNextPlanning = false;
+        return json(route, { error: "Synthetic planning response loss after commit." }, 500);
+      }
+      return json(route, response, existing ? 200 : 201);
+    }
+    if (pathname === "/api/v3/qc/planning/review" && request.method() === "POST") {
+      const body = request.postDataJSON();
+      writes.push({ pathname, body });
+      const bytes = JSON.stringify(body);
+      const prior = planningReceipts.get(body.requestId);
+      if (prior) {
+        if (prior.bytes !== bytes) return json(route, { error: "Request-ID reuse" }, 400);
+        return json(route, { ...prior.response, replayed: true });
+      }
+      const existing = planningLists.find((list) => list.listId === body.listId);
+      if (!existing || existing.revision !== body.expectedRevision) {
+        return json(route, { outcome: "conflict", replayed: false, list: structuredClone(existing ?? null) }, 409);
+      }
+      const reviewRevision = (existing.items.find((item) => item.itemId === body.itemId)?.reviews.length ?? 0) + 1;
+      const review = { revision: reviewRevision, state: body.details.state, notes: body.details.notes,
+        actorId, reviewedAt: `2035-05-01T17:${String(reviewRevision).padStart(2, "0")}:00.000Z` };
+      const list = { ...structuredClone(existing), revision: existing.revision + 1, updatedBy: actorId,
+        updatedAt: review.reviewedAt, items: existing.items.map((item) => item.itemId === body.itemId
+          ? { ...structuredClone(item), currentReview: review, reviews: [review, ...structuredClone(item.reviews)] }
+          : structuredClone(item)) };
+      planningLists = planningLists.map((item) => item.listId === list.listId ? list : item);
+      const response = { outcome: "accepted", replayed: false, list: structuredClone(list) };
+      planningReceipts.set(body.requestId, { bytes, response });
+      return json(route, response, 201);
     }
     if (pathname === "/api/v3/qc/targets" && request.method() === "GET") {
       reads.push(pathname);
@@ -345,6 +455,8 @@ async function installQcApi(context, baseUrl, { access = "manager" } = {}) {
     loseNextComponent: () => { loseNextComponent = true; },
     loseNextLabel: () => { loseNextLabel = true; },
     denyNextSelfVerification: () => { denyNextSelfVerification = true; },
+    loseNextPlanning: () => { loseNextPlanning = true; },
+    planningLists: () => planningLists,
     actAsReviewer: () => { actorId = REVIEWER_ID; },
     addLotEvidence: () => appendRecord("lot", { productCode: "FLOUR-01", lotNumber: "LATER-EVIDENCE", notes: "" }),
     records: () => records,
@@ -715,5 +827,144 @@ test("QC references and literal advisory checks preserve NFC, conflicts, exact r
   await page.getByRole("tab", { name: "Advisory checks", exact: true }).click();
   assert.equal(await page.getByRole("button", { name: "Record literal check", exact: true }).isDisabled(), true);
   assert.equal(api.writes.length, writesBeforeOffline, "offline Slice 3 controls must not issue writes");
+  assert.equal(errors.length, 0, errors.join("\n"));
+});
+
+
+test("QC upcoming planning keeps separate lists, review history, exact retry, conflicts, and offline boundaries", { timeout: 120_000 }, async (t) => {
+  const baseUrl = await serveDist(t);
+  const browser = await openBrowser(t);
+  const context = await browser.newContext({ viewport: { width: 1440, height: 1000 }, serviceWorkers: "block" });
+  const api = await installQcApi(context, baseUrl);
+  const page = await context.newPage();
+  const errors = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  await openQc(page, baseUrl);
+  await page.getByRole("tab", { name: "Upcoming & review", exact: true }).click();
+  const productionDate = page.getByLabel("Production date", { exact: true });
+  await productionDate.fill("2035-05-02");
+  await page.getByText("No applied schedule recipes are available for this date.", { exact: true }).waitFor();
+  await productionDate.fill("2035-05-01");
+  await page.getByRole("button", { name: "Add DOUGH to label planning", exact: true }).waitFor();
+
+  await page.getByRole("button", { name: "Add DOUGH to label planning", exact: true }).click();
+  await page.getByRole("button", { name: "Add synthetic-schedule.xlsx to label planning", exact: true }).click();
+  let editor = page.locator('form[aria-label="label QC planning editor"]');
+  await editor.getByRole("button", { name: "Move item 2 up", exact: true }).click();
+  assert.match(await editor.locator("article").first().innerText(), /Position 1 · Committed import/);
+  await editor.getByLabel("Item notes", { exact: true }).nth(0).fill("Aggregate label review");
+  await editor.getByLabel("Item notes", { exact: true }).nth(1).fill("Review film");
+  await editor.getByRole("textbox", { name: "Reviewer list notes", exact: true }).fill("Upcoming outer labels");
+  await editor.getByRole("button", { name: "Save label list", exact: true }).focus();
+  await page.keyboard.press("Enter");
+  await page.getByRole("status").filter({ hasText: "Planning list saved at revision 1." }).waitFor();
+  const firstListId = api.planningLists().find((list) => list.kind === "label").listId;
+
+  await page.reload();
+  await page.getByRole("heading", { name: "Quality control", exact: true }).waitFor();
+  await page.getByRole("tab", { name: "Upcoming & review", exact: true }).click();
+  await page.getByLabel("Production date", { exact: true }).fill("2035-05-01");
+  editor = page.locator('form[aria-label="label QC planning editor"]');
+  await page.getByRole("textbox", { name: "Reviewer list notes", exact: true }).waitFor();
+  assert.equal(await page.getByRole("textbox", { name: "Reviewer list notes", exact: true }).inputValue(), "Upcoming outer labels");
+  assert.match(await editor.locator("article").first().innerText(), /Committed import/);
+
+  await page.getByRole("combobox", { name: "Saved list", exact: true }).selectOption("new");
+  await page.getByRole("button", { name: "Add SAUCE to label planning", exact: true }).click();
+  await editor.getByRole("textbox", { name: "Reviewer list notes", exact: true }).fill("Second independent label list");
+  await editor.getByRole("button", { name: "Save label list", exact: true }).click();
+  await page.getByRole("status").filter({ hasText: "Planning list saved at revision 1." }).waitFor();
+  assert.equal(api.planningLists().filter((list) => list.kind === "label").length, 2);
+  assert.equal(await page.getByRole("combobox", { name: "Saved list", exact: true }).locator("option").count(), 3);
+
+  await page.getByRole("tab", { name: "Date codes", exact: true }).click();
+  await page.getByRole("button", { name: "Add synthetic-schedule.xlsx to date-code planning", exact: true }).click();
+  editor = page.locator('form[aria-label="date-code QC planning editor"]');
+  await editor.getByRole("textbox", { name: "Reviewer list notes", exact: true }).fill("Date-code review");
+  await editor.getByRole("button", { name: "Save date-code list", exact: true }).click();
+  await page.getByRole("status").filter({ hasText: "Planning list saved at revision 1." }).waitFor();
+  assert.equal(api.planningLists().filter((list) => list.kind === "date-code").length, 1);
+
+  const reviewSection = page.locator('section[aria-labelledby="qc-planning-review-heading"]');
+  await reviewSection.getByRole("combobox", { name: "List kind", exact: true }).selectOption("label");
+  const reviewedItem = reviewSection.locator("article").filter({ hasText: "PIZZA-A · DOUGH" });
+  await reviewedItem.getByRole("combobox", { name: "Review state", exact: true }).selectOption("reviewed");
+  await reviewedItem.getByLabel("Reviewer notes", { exact: true }).fill("Compared with reviewed reference");
+  await reviewedItem.getByRole("button", { name: "Record review", exact: true }).click();
+  await page.getByRole("status").filter({ hasText: "Advisory review recorded at list revision 2" }).waitFor();
+  await reviewedItem.getByText(/Review revision 1 · actor/).waitFor();
+  await reviewedItem.locator("time").first().waitFor();
+  await reviewedItem.getByText("Full review history (1)", { exact: true }).click();
+  await reviewedItem.getByText("Compared with reviewed reference", { exact: true }).waitFor();
+
+  await reviewedItem.getByRole("combobox", { name: "Review state", exact: true }).selectOption("needs-attention");
+  await reviewedItem.getByLabel("Reviewer notes", { exact: true }).fill("Recheck shipper");
+  await reviewedItem.getByRole("button", { name: "Record review", exact: true }).click();
+  await page.getByRole("status").filter({ hasText: "Advisory review recorded at list revision 3" }).waitFor();
+  await reviewSection.getByRole("combobox", { name: "Current state", exact: true }).selectOption("needs-attention");
+  await reviewSection.getByLabel("Search source or notes", { exact: true }).fill("recheck");
+  assert.equal(await reviewSection.locator("article").count(), 1);
+  await reviewedItem.getByText("Full review history (2)", { exact: true }).waitFor();
+  await reviewedItem.getByText("Revision 2 · Needs attention", { exact: true }).waitFor();
+  await reviewedItem.getByText("Revision 1 · Reviewed", { exact: true }).waitFor();
+  await reviewSection.getByRole("combobox", { name: "List kind", exact: true }).selectOption("");
+  await reviewSection.getByRole("combobox", { name: "Current state", exact: true }).selectOption("");
+  await reviewSection.getByLabel("Search source or notes", { exact: true }).fill("");
+
+  await page.getByRole("tab", { name: "Date codes", exact: true }).click();
+  editor = page.locator('form[aria-label="date-code QC planning editor"]');
+  await editor.getByRole("textbox", { name: "Reviewer list notes", exact: true }).fill("Reconnect date-code review");
+  api.loseNextPlanning();
+  await editor.getByRole("button", { name: "Save date-code list", exact: true }).click();
+  await page.getByRole("alert").filter({ hasText: "Synthetic planning response loss after commit." }).waitFor();
+  const retained = api.writes.at(-1).body;
+  await page.reload();
+  await page.getByRole("heading", { name: "Quality control", exact: true }).waitFor();
+  await page.getByRole("status").filter({ hasText: "One planning-list change has not been confirmed." }).waitFor();
+  await page.getByRole("button", { name: "Retry same request", exact: true }).click();
+  await page.getByRole("status").filter({ hasText: "Previous request confirmed by exact retry. Planning list saved at revision 2." }).waitFor();
+  const attempts = api.writes.filter((entry) => entry.body.requestId === retained.requestId);
+  assert.equal(attempts.length, 2);
+  assert.deepEqual(attempts[0].body, attempts[1].body);
+  assert.equal(api.planningLists().find((list) => list.kind === "date-code").revision, 2);
+
+  await page.getByRole("tab", { name: "Upcoming & review", exact: true }).click();
+  await page.getByLabel("Production date", { exact: true }).fill("2035-05-01");
+  await page.getByRole("tab", { name: "Shipper labels", exact: true }).click();
+  editor = page.locator('form[aria-label="label QC planning editor"]');
+  await page.getByRole("combobox", { name: "Saved list", exact: true }).selectOption(firstListId);
+  await editor.getByRole("textbox", { name: "Reviewer list notes", exact: true }).fill("UNAPPLIED LABEL DRAFT");
+
+  const secondPage = await context.newPage();
+  await openQc(secondPage, baseUrl);
+  await secondPage.getByRole("tab", { name: "Upcoming & review", exact: true }).click();
+  await secondPage.getByLabel("Production date", { exact: true }).fill("2035-05-01");
+  await secondPage.getByRole("combobox", { name: "Saved list", exact: true }).selectOption(firstListId);
+  const secondEditor = secondPage.locator('form[aria-label="label QC planning editor"]');
+  await secondEditor.getByRole("textbox", { name: "Reviewer list notes", exact: true }).fill("CANONICAL LABEL NOTES");
+  await secondEditor.getByRole("button", { name: "Save label list", exact: true }).click();
+  await secondPage.getByRole("status").filter({ hasText: "Planning list saved at revision 4." }).waitFor();
+  await editor.getByRole("button", { name: "Save label list", exact: true }).click();
+  const conflict = editor.getByRole("alert").filter({ hasText: "Planning list changed before this save" });
+  await conflict.waitFor();
+  assert.match(await conflict.innerText(), /Your revision 3 and 2 items were not applied/);
+  assert.match(await conflict.innerText(), /Canonical revision 4/);
+  assert.equal(await editor.getByRole("textbox", { name: "Reviewer list notes", exact: true }).inputValue(), "UNAPPLIED LABEL DRAFT",
+    "canonical conflict readback must not erase the attempted draft");
+  await conflict.getByRole("button", { name: "Load canonical list for review", exact: true }).click();
+  assert.equal(await editor.getByRole("textbox", { name: "Reviewer list notes", exact: true }).inputValue(), "CANONICAL LABEL NOTES");
+
+  for (const viewport of [{ width: 390, height: 844 }, { width: 768, height: 1024 }, { width: 1440, height: 1000 }]) {
+    await page.setViewportSize(viewport);
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1),
+      `planning must not overflow at ${viewport.width}px`);
+  }
+  const writesBeforeOffline = api.writes.length;
+  await context.setOffline(true);
+  await page.getByText(/Offline read-only planning/).waitFor();
+  assert.equal(await editor.getByRole("button", { name: "Save label list", exact: true }).isDisabled(), true);
+  assert.equal(await page.getByRole("button", { name: "Add SAUCE to label planning", exact: true }).isDisabled(), true);
+  assert.equal(await reviewSection.getByRole("button", { name: "Record review", exact: true }).first().isDisabled(), true);
+  assert.equal(api.writes.length, writesBeforeOffline, "offline planning must not issue writes");
   assert.equal(errors.length, 0, errors.join("\n"));
 });

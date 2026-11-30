@@ -37,7 +37,8 @@
       "0027-api-runtime-function-grants.test.sql", "0028-run-line-timing-command.test.sql",
       "0029-fill-missing-learned-values.test.sql", "0030-run-outcome-command.test.sql",
       "0031-recurring-import-staging.test.sql", "0032-qc-advisory-references.test.sql",
-      "0033-schedule-qa-and-reorder.test.sql", "supported-upgrade-rehearsal.test.sql",
+      "0033-schedule-qa-and-reorder.test.sql", "0034-qc-upcoming-planning.test.sql",
+      "supported-upgrade-rehearsal.test.sql",
       "cutover-transfer-rehearsal.test.sql"
     ],
     "e2e": [

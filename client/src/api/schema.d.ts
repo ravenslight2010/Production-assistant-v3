@@ -1768,6 +1768,48 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v3/qc/planning": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read upcoming QC sources and saved label/date-code lists */
+        get: operations["getQcPlanning"];
+        put?: never;
+        /**
+         * Add, remove, reorder, and annotate upcoming QC items
+         * @description QC manager only. Source labels and counts are server-derived; saving never changes schedules or imports.
+         */
+        post: operations["saveQcPlanningList"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v3/qc/planning/review": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Filter current planning review state while retaining item history */
+        get: operations["listQcPlanningReview"];
+        put?: never;
+        /**
+         * Record advisory pending, reviewed, or needs-attention state
+         * @description QC manager only. Review evidence does not alter schedules, imports, runs, eligibility, or shipping authority.
+         */
+        post: operations["reviewQcPlanningItem"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v3/qc/label-checks": {
         parameters: {
             query?: never;
@@ -4443,6 +4485,152 @@ export interface components {
             nextCursor: string | null;
         };
         QcReferenceMutationResult: components["schemas"]["QcReferenceMutationAccepted"] | components["schemas"]["QcReferenceMutationConflict"] | components["schemas"]["Error"];
+        /** @enum {string} */
+        QcPlanningReviewState: "pending" | "reviewed" | "needs-attention";
+        QcPlanningItemInput: {
+            /** Format: uuid */
+            itemId: string;
+            /** @enum {string} */
+            sourceKind: "applied-recipe" | "committed-import";
+            /** Format: uuid */
+            scheduleRunId: string | null;
+            recipeCode: string | null;
+            /** Format: uuid */
+            importId: string | null;
+            notes: string;
+        };
+        QcPlanningListInput: {
+            /** Format: date */
+            productionDate: string;
+            kind: components["schemas"]["QcReferenceKind"];
+            notes: string;
+            items: components["schemas"]["QcPlanningItemInput"][];
+        };
+        QcPlanningListSaveRequest: {
+            /** Format: uuid */
+            requestId: string;
+            /** Format: uuid */
+            listId: string;
+            expectedRevision: number;
+            details: components["schemas"]["QcPlanningListInput"];
+        };
+        QcPlanningReviewInput: {
+            state: components["schemas"]["QcPlanningReviewState"];
+            notes: string;
+        };
+        QcPlanningReviewRequest: {
+            /** Format: uuid */
+            requestId: string;
+            /** Format: uuid */
+            listId: string;
+            /** Format: uuid */
+            itemId: string;
+            expectedRevision: number;
+            details: components["schemas"]["QcPlanningReviewInput"];
+        };
+        QcPlanningReview: {
+            revision: number;
+            state: components["schemas"]["QcPlanningReviewState"];
+            notes: string;
+            /** Format: uuid */
+            actorId: string;
+            /** Format: date-time */
+            reviewedAt: string;
+        };
+        QcPlanningItem: {
+            /** Format: uuid */
+            itemId: string;
+            position: number;
+            active: boolean;
+            /** @enum {string} */
+            sourceKind: "applied-recipe" | "committed-import";
+            /** Format: uuid */
+            scheduleRunId: string | null;
+            recipeCode: string | null;
+            /** Format: uuid */
+            importId: string | null;
+            sourceLabel: string;
+            sourceCount: number | null;
+            notes: string;
+            currentReview: components["schemas"]["QcPlanningReview"] | null;
+            reviews: components["schemas"]["QcPlanningReview"][];
+        };
+        QcPlanningList: {
+            /** Format: uuid */
+            listId: string;
+            /** Format: date */
+            productionDate: string;
+            kind: components["schemas"]["QcReferenceKind"];
+            revision: number;
+            notes: string;
+            /** Format: uuid */
+            createdBy: string;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: uuid */
+            updatedBy: string;
+            /** Format: date-time */
+            updatedAt: string;
+            items: components["schemas"]["QcPlanningItem"][];
+        };
+        QcPlanningRun: {
+            /** Format: uuid */
+            runId: string;
+            productCode: string;
+            productionSetupCode: string;
+            targetCases: number;
+            recipes: {
+                code: string;
+                name: string;
+            }[];
+        };
+        QcPlanningImport: {
+            /** Format: uuid */
+            importId: string;
+            fileName: string;
+            rowCount: number;
+            /** @enum {string} */
+            status: "staged" | "applied" | "undone";
+            /** Format: date-time */
+            createdAt: string;
+        };
+        QcPlanning: {
+            /** Format: date */
+            productionDate: string;
+            schedule: {
+                revision: number;
+                runs: components["schemas"]["QcPlanningRun"][];
+            };
+            committedImports: components["schemas"]["QcPlanningImport"][];
+            lists: components["schemas"]["QcPlanningList"][];
+        };
+        QcPlanningReviewItem: components["schemas"]["QcPlanningItem"] & {
+            /** Format: uuid */
+            listId: string;
+            /** Format: date */
+            productionDate: string;
+            kind: components["schemas"]["QcReferenceKind"];
+            listRevision: number;
+        };
+        QcPlanningReviewItems: {
+            /** Format: date */
+            productionDate: string;
+            items: components["schemas"]["QcPlanningReviewItem"][];
+        };
+        QcPlanningMutationAccepted: {
+            /** @constant */
+            outcome: "accepted";
+            replayed: boolean;
+            list: components["schemas"]["QcPlanningList"];
+        };
+        QcPlanningMutationConflict: {
+            /** @constant */
+            outcome: "conflict";
+            /** @constant */
+            replayed: false;
+            list: components["schemas"]["QcPlanningList"] | null;
+        };
+        QcPlanningMutationResult: components["schemas"]["QcPlanningMutationAccepted"] | components["schemas"]["QcPlanningMutationConflict"] | components["schemas"]["Error"];
         QcLiteralCheckInput: {
             subject: string;
             observedText: string;
@@ -8510,6 +8698,171 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["QcReferenceMutationResult"];
+                };
+            };
+            413: components["responses"]["Error"];
+            415: components["responses"]["Error"];
+            500: components["responses"]["Error"];
+            502: components["responses"]["Error"];
+        };
+    };
+    getQcPlanning: {
+        parameters: {
+            query: {
+                productionDate: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Canonical schedule sources, aggregate committed imports, and planning lists */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QcPlanning"];
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            405: components["responses"]["Error"];
+            500: components["responses"]["Error"];
+            502: components["responses"]["Error"];
+        };
+    };
+    saveQcPlanningList: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["QcPlanningListSaveRequest"];
+            };
+        };
+        responses: {
+            /** @description List update or exact retry accepted */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QcPlanningMutationAccepted"];
+                };
+            };
+            /** @description New planning list accepted */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QcPlanningMutationAccepted"];
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            405: components["responses"]["Error"];
+            /** @description Canonical current list for stale-revision review or request-ID conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QcPlanningMutationResult"];
+                };
+            };
+            413: components["responses"]["Error"];
+            415: components["responses"]["Error"];
+            500: components["responses"]["Error"];
+            502: components["responses"]["Error"];
+        };
+    };
+    listQcPlanningReview: {
+        parameters: {
+            query: {
+                productionDate: string;
+                kind?: components["schemas"]["QcReferenceKind"];
+                state?: components["schemas"]["QcPlanningReviewState"];
+                query?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Filtered planning items with complete append-only review history */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QcPlanningReviewItems"];
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            405: components["responses"]["Error"];
+            500: components["responses"]["Error"];
+            502: components["responses"]["Error"];
+        };
+    };
+    reviewQcPlanningItem: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["QcPlanningReviewRequest"];
+            };
+        };
+        responses: {
+            /** @description Exact review retry accepted */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QcPlanningMutationAccepted"];
+                };
+            };
+            /** @description Review appended */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QcPlanningMutationAccepted"];
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            405: components["responses"]["Error"];
+            /** @description Canonical current list for stale-revision review or request-ID conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QcPlanningMutationResult"];
                 };
             };
             413: components["responses"]["Error"];

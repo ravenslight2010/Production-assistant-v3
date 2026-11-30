@@ -1,5 +1,6 @@
 import {
   isQcDashboard,
+  isQcPlanning,
   isQcReference,
   isQcTarget,
   type QcAllergenReviewRequest,
@@ -11,6 +12,9 @@ import {
   type QcDateCodeCheckRequest,
   type QcLabelCheckRequest,
   type QcLotRequest,
+  type QcPlanning,
+  type QcPlanningListSaveRequest,
+  type QcPlanningReviewRequest,
   type QcReference,
   type QcReferencePublishRequest,
   type QcReferenceStatusRequest,
@@ -23,6 +27,7 @@ import {
 const CACHE_PREFIX = "fieldline:v3:qc-cache:";
 const SELECTION_PREFIX = "fieldline:v3:qc-run:";
 const PENDING_PREFIX = "fieldline:v3:qc-pending:";
+const PLANNING_CACHE_PREFIX = "fieldline:v3:qc-planning-cache:";
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 export interface QcCache {
@@ -46,7 +51,14 @@ export type PendingQcCommand =
   | { channel: "reference"; request: QcReferencePublishRequest }
   | { channel: "reference-status"; referenceId: string; request: QcReferenceStatusRequest }
   | { channel: "label-check"; request: QcLabelCheckRequest }
-  | { channel: "date-code-check"; request: QcDateCodeCheckRequest };
+  | { channel: "date-code-check"; request: QcDateCodeCheckRequest }
+  | { channel: "planning"; request: QcPlanningListSaveRequest }
+  | { channel: "planning-review"; request: QcPlanningReviewRequest };
+
+export interface QcPlanningCache {
+  planning: QcPlanning;
+  cachedAt: string;
+}
 
 function object(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
@@ -90,9 +102,46 @@ function validMeasurement(value: unknown, kind: "weight" | "brix"): boolean {
 function validPending(value: unknown): value is PendingQcCommand {
   if (!object(value) || !["lot", "weight-check", "brix-check", "component-check", "allergen-review",
     "cleaning", "cleaning-verification", "sign-off", "target", "reference", "reference-status",
-    "label-check", "date-code-check"].includes(String(value.channel))
+    "label-check", "date-code-check", "planning", "planning-review"].includes(String(value.channel))
     || !object(value.request) || !UUID.test(String(value.request.requestId))) return false;
   const request = value.request;
+  if (value.channel === "planning-review") {
+    return exactKeys(value, ["channel", "request"])
+      && exactKeys(request, ["requestId", "listId", "itemId", "expectedRevision", "details"])
+      && UUID.test(String(request.listId)) && UUID.test(String(request.itemId))
+      && Number.isSafeInteger(request.expectedRevision) && Number(request.expectedRevision) >= 1
+      && object(request.details) && exactKeys(request.details, ["state", "notes"])
+      && ["pending", "reviewed", "needs-attention"].includes(String(request.details.state))
+      && text(request.details.notes);
+  }
+  if (value.channel === "planning") {
+    if (!exactKeys(value, ["channel", "request"])
+      || !exactKeys(request, ["requestId", "listId", "expectedRevision", "details"])
+      || !UUID.test(String(request.listId)) || !Number.isSafeInteger(request.expectedRevision)
+      || Number(request.expectedRevision) < 0 || !object(request.details)
+      || !exactKeys(request.details, ["productionDate", "kind", "notes", "items"])
+      || typeof request.details.productionDate !== "string"
+      || !/^\d{4}-\d{2}-\d{2}$/u.test(request.details.productionDate)
+      || !["label", "date-code"].includes(String(request.details.kind)) || !text(request.details.notes)
+      || !Array.isArray(request.details.items) || request.details.items.length > 200) return false;
+    const itemIds = new Set<string>();
+    const sources = new Set<string>();
+    return request.details.items.every((item) => {
+      if (!object(item) || !exactKeys(item, ["itemId", "sourceKind", "scheduleRunId", "recipeCode", "importId", "notes"])
+        || !UUID.test(String(item.itemId)) || !["applied-recipe", "committed-import"].includes(String(item.sourceKind))
+        || !text(item.notes)) return false;
+      const source = item.sourceKind === "applied-recipe"
+        ? UUID.test(String(item.scheduleRunId)) && typeof item.recipeCode === "string" && item.importId === null
+        : item.scheduleRunId === null && item.recipeCode === null && UUID.test(String(item.importId));
+      const sourceKey = item.sourceKind === "applied-recipe"
+        ? `${String(item.scheduleRunId).toLowerCase()}:${String(item.recipeCode).toLowerCase()}`
+        : String(item.importId).toLowerCase();
+      if (!source || itemIds.has(String(item.itemId).toLowerCase()) || sources.has(sourceKey)) return false;
+      itemIds.add(String(item.itemId).toLowerCase());
+      sources.add(sourceKey);
+      return true;
+    });
+  }
   if (value.channel === "reference") {
     return exactKeys(value, ["channel", "request"])
       && exactKeys(request, ["requestId", "referenceId", "expectedRevision", "details"])
@@ -186,6 +235,27 @@ export function writeQcCache(userId: string, dashboard: QcDashboard, targets: Qc
   localStorage.setItem(`${CACHE_PREFIX}${userId}:${dashboard.run.id}`, JSON.stringify({
     dashboard, targets, references, nextReferenceCursor, cachedAt,
   } satisfies QcCache));
+  return cachedAt;
+}
+
+export function readQcPlanningCache(userId: string, productionDate: string): QcPlanningCache | null {
+  const key = `${PLANNING_CACHE_PREFIX}${userId}:${productionDate}`;
+  try {
+    const value: unknown = JSON.parse(localStorage.getItem(key) ?? "null");
+    if (!object(value) || typeof value.cachedAt !== "string" || !Number.isFinite(Date.parse(value.cachedAt))
+      || !isQcPlanning(value.planning) || value.planning.productionDate !== productionDate) return null;
+    return { planning: value.planning, cachedAt: value.cachedAt };
+  } catch {
+    try { localStorage.removeItem(key); } catch { /* Storage remains unavailable. */ }
+    return null;
+  }
+}
+
+export function writeQcPlanningCache(userId: string, planning: QcPlanning): string {
+  const cachedAt = new Date().toISOString();
+  localStorage.setItem(`${PLANNING_CACHE_PREFIX}${userId}:${planning.productionDate}`, JSON.stringify({
+    planning, cachedAt,
+  } satisfies QcPlanningCache));
   return cachedAt;
 }
 

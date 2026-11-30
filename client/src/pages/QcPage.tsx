@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { RefreshCw } from "lucide-react";
 import {
   ApiError,
+  getQcPlanning,
   getQcReferences,
   getQcRunDashboard,
   getQcTargets,
@@ -15,12 +16,17 @@ import {
   recordQcLot,
   recordQcWeightCheck,
   publishQcReference,
+  reviewQcPlanningItem,
+  saveQcPlanningList,
   saveQcTarget,
   setQcReferenceStatus,
   signOffQcRun,
   verifyQcCleaning,
   type AuthSession,
   type QcDashboard,
+  type QcPlanning,
+  type QcPlanningListSaveRequest,
+  type QcPlanningReviewRequest,
   type QcRecordResult,
   type QcReference,
   type QcReferencePublishRequest,
@@ -32,6 +38,7 @@ import {
 } from "../api";
 import { QcAdvisoryChecks, type QcAdvisorySubmission } from "../components/QcAdvisoryChecks";
 import { QcRecordForms, type QcRecordSubmission } from "../components/QcRecordForms";
+import { QcPlanningManager, type QcPlanningResult } from "../components/QcPlanningManager";
 import { QcReferenceManager, type QcReferenceResult } from "../components/QcReferenceManager";
 import { QcRunVerification, type QcVerificationSubmission } from "../components/QcRunVerification";
 import { QcTargetManager } from "../components/QcTargetManager";
@@ -39,14 +46,16 @@ import {
   clearPendingQcCommand,
   readPendingQcCommand,
   readQcCache,
+  readQcPlanningCache,
   readQcSelection,
   writePendingQcCommand,
   writeQcCache,
+  writeQcPlanningCache,
   writeQcSelection,
   type PendingQcCommand,
 } from "../components/qc-storage";
 
-type Section = "run" | "verification" | "records" | "advisory" | "references" | "targets";
+type Section = "run" | "verification" | "records" | "advisory" | "planning" | "references" | "targets";
 type RecordCommand = Extract<PendingQcCommand, { channel: "lot" | "weight-check" | "brix-check" }>;
 type VerificationCommand = Extract<PendingQcCommand, { channel: "component-check" | "allergen-review" | "cleaning" | "cleaning-verification" }>;
 type SignOffCommand = Extract<PendingQcCommand, { channel: "sign-off" }>;
@@ -54,6 +63,7 @@ type AdvisoryCommand = Extract<PendingQcCommand, { channel: "label-check" | "dat
 type EvidenceCommand = RecordCommand | VerificationCommand | SignOffCommand | AdvisoryCommand;
 type ReferenceCommand = Extract<PendingQcCommand, { channel: "reference" | "reference-status" }>;
 type TargetCommand = Extract<PendingQcCommand, { channel: "target" }>;
+type PlanningCommand = Extract<PendingQcCommand, { channel: "planning" | "planning-review" }>;
 
 const reasonLabels: Record<string, string> = {
   "no-reviewed-target": "No reviewed target selected",
@@ -144,6 +154,10 @@ export function QcPage({ session, online }: { session: AuthSession; online: bool
   const [targets, setTargets] = useState<QcTarget[]>([]);
   const [references, setReferences] = useState<QcReference[]>([]);
   const [nextReferenceCursor, setNextReferenceCursor] = useState<string | null>(null);
+  const [planningDate, setPlanningDate] = useState(() => new Date(Date.now() + 86_400_000).toISOString().slice(0, 10));
+  const [planning, setPlanning] = useState<QcPlanning | null>(null);
+  const [planningCachedAt, setPlanningCachedAt] = useState<string | null>(null);
+  const [planningLoading, setPlanningLoading] = useState(false);
   const [pending, setPending] = useState<PendingQcCommand | null>(() => readPendingQcCommand(userId));
   const [loading, setLoading] = useState(canRecord && online);
   const [saving, setSaving] = useState(false);
@@ -154,6 +168,9 @@ export function QcPage({ session, online }: { session: AuthSession; online: bool
   const writeLock = useRef(false);
   const dashboardRef = useRef<QcDashboard | null>(null);
   dashboardRef.current = dashboard;
+  const planningRef = useRef<QcPlanning | null>(null);
+  planningRef.current = planning;
+  const planningGeneration = useRef(0);
 
   const cacheConfirmed = useCallback((nextDashboard: QcDashboard, nextTargets: QcTarget[],
     nextReferences: QcReference[], referenceCursor: string | null): string | null => {
@@ -166,6 +183,49 @@ export function QcPage({ session, online }: { session: AuthSession; online: bool
       return "The confirmed QC view loaded, but this device could not retain it for offline reading.";
     }
   }, [userId]);
+
+  const confirmPlanning = useCallback((next: QcPlanning): string | null => {
+    setPlanning(next);
+    try {
+      const cachedAt = writeQcPlanningCache(userId, next);
+      setPlanningCachedAt(cachedAt);
+      return null;
+    } catch {
+      setPlanningCachedAt(new Date().toISOString());
+      return "The confirmed planning view loaded, but this device could not retain it for offline reading.";
+    }
+  }, [userId]);
+
+  const loadPlanning = useCallback(async (): Promise<boolean> => {
+    const requestGeneration = ++planningGeneration.current;
+    const cached = readQcPlanningCache(userId, planningDate);
+    setPlanning(cached?.planning ?? null);
+    setPlanningCachedAt(cached?.cachedAt ?? null);
+    if (!online || !canRecord) {
+      setPlanningLoading(false);
+      setError(cached
+        ? "Offline read-only planning. Showing the last confirmed view retained on this device; no writes are queued."
+        : "Offline read-only planning. No confirmed planning view is cached for this date; reconnect to load server state.");
+      return false;
+    }
+    setPlanningLoading(true);
+    setError(null);
+    try {
+      const next = await getQcPlanning(planningDate);
+      if (requestGeneration !== planningGeneration.current) return false;
+      const cacheWarning = confirmPlanning(next);
+      setError(cacheWarning);
+      setPlanningLoading(false);
+      return true;
+    } catch (cause) {
+      if (requestGeneration !== planningGeneration.current) return false;
+      setError(`${message(cause, "QC planning could not be loaded.")}${cached || planningRef.current
+        ? " Showing the last confirmed planning view retained on this device; it is not current server truth."
+        : " No confirmed planning view is available for this date."}`);
+      setPlanningLoading(false);
+      return false;
+    }
+  }, [online, canRecord, planningDate, userId, confirmPlanning]);
 
   const refresh = useCallback(async (quiet = false): Promise<boolean> => {
     if (!online || !canRecord) return false;
@@ -249,6 +309,20 @@ export function QcPage({ session, online }: { session: AuthSession; online: bool
     setError(null);
     void refresh();
   }, [online, canRecord, selectedId, userId, refresh]);
+
+  useEffect(() => {
+    if (section !== "planning" || !canRecord) {
+      planningGeneration.current += 1;
+      if (!canRecord) {
+        setPlanning(null);
+        setPlanningCachedAt(null);
+        setPlanningLoading(false);
+      }
+      return;
+    }
+    void loadPlanning();
+    return () => { planningGeneration.current += 1; };
+  }, [section, canRecord, loadPlanning]);
 
   function selectRun(runId: string) {
     if (runId === selectedId) return;
@@ -500,6 +574,71 @@ export function QcPage({ session, online }: { session: AuthSession; online: bool
     }
   }
 
+  async function executePlanning(command: PlanningCommand): Promise<QcPlanningResult> {
+    if (!online || writeLock.current) return { status: "failed" };
+    writeLock.current = true;
+    setSaving(true);
+    setError(null);
+    const requestGeneration = generation.current;
+    try {
+      const result = command.channel === "planning"
+        ? await saveQcPlanningList(command.request)
+        : await reviewQcPlanningItem(command.request);
+      if (requestGeneration !== generation.current) return { status: "failed" };
+      resolvePending();
+      let cacheWarning: string | null = null;
+      if (result.list) {
+        const current = planningRef.current;
+        if (current && current.productionDate === result.list.productionDate) {
+          const lists = current.lists.some((list) => list.listId === result.list!.listId)
+            ? current.lists.map((list) => list.listId === result.list!.listId ? result.list! : list)
+            : [...current.lists, result.list];
+          cacheWarning = confirmPlanning({ ...current, lists });
+        }
+      }
+      if (result.outcome === "conflict") {
+        setNotice(null);
+        setError(`${cacheWarning ? `${cacheWarning} ` : ""}This planning list changed before your command. The canonical revision is shown for review; nothing was overwritten.`);
+        return { status: "conflict", list: result.list };
+      }
+      setError(cacheWarning);
+      setNotice(`${result.replayed ? "Previous request confirmed by exact retry. " : ""}${command.channel === "planning"
+        ? `Planning list saved at revision ${result.list.revision}.`
+        : `Advisory review recorded at list revision ${result.list.revision}; full history is retained.`}`);
+      return { status: "saved" };
+    } catch (cause) {
+      if (requestGeneration !== generation.current) return { status: "failed" };
+      const status = cause instanceof ApiError ? cause.status : 0;
+      if (!(status === 0 || status === 401 || status === 403 || status === 429 || status >= 500)) resolvePending();
+      setNotice(null);
+      if (status === 0 || status === 429 || status >= 500) {
+        setError(`${message(cause, "The planning change was not confirmed.")} Retry the same request; its request ID prevents duplicate planning writes.`);
+      } else if (status === 401) setError("Your session expired. Sign in again, then retry the retained request.");
+      else if (status === 403) setError("Your session no longer authorizes QC planning management. Refresh your session before retrying.");
+      else setError(message(cause, "The planning change was rejected. Review the values and submit a new request."));
+      return { status: "failed" };
+    } finally {
+      writeLock.current = false;
+      setSaving(false);
+    }
+  }
+
+  function submitPlanning(request: Omit<QcPlanningListSaveRequest, "requestId">): Promise<QcPlanningResult> {
+    if (!planning || planningLoading || saving || pending || !online || !canManage) {
+      return Promise.resolve({ status: "failed" });
+    }
+    const command: PlanningCommand = { channel: "planning", request: { ...request, requestId: crypto.randomUUID() } };
+    return begin(command) ? executePlanning(command) : Promise.resolve({ status: "failed" });
+  }
+
+  function submitPlanningReview(request: Omit<QcPlanningReviewRequest, "requestId">): Promise<QcPlanningResult> {
+    if (!planning || planningLoading || saving || pending || !online || !canManage) {
+      return Promise.resolve({ status: "failed" });
+    }
+    const command: PlanningCommand = { channel: "planning-review", request: { ...request, requestId: crypto.randomUUID() } };
+    return begin(command) ? executePlanning(command) : Promise.resolve({ status: "failed" });
+  }
+
   function submitTarget(request: Omit<QcTargetSaveRequest, "requestId">) {
     if (loading || saving || pending || !online || !canManage) return Promise.resolve({ status: "failed" as const });
     const command: TargetCommand = { channel: "target", request: { ...request, requestId: crypto.randomUUID() } };
@@ -510,12 +649,14 @@ export function QcPage({ session, online }: { session: AuthSession; online: bool
     if (!pending || saving || !online) return;
     if (pending.channel === "target") void executeTarget(pending);
     else if (pending.channel === "reference" || pending.channel === "reference-status") void executeReference(pending);
+    else if (pending.channel === "planning" || pending.channel === "planning-review") void executePlanning(pending);
     else void executeRecord(pending);
   }
 
   const recordDisabled = !online || loading || saving || pending !== null || !dashboard;
   const targetDisabled = !online || loading || saving || pending !== null;
   const referenceDisabled = targetDisabled;
+  const planningDisabled = !online || loading || planningLoading || saving || pending !== null;
   const lots = dashboard?.records.filter((record) => record.kind === "lot").length ?? 0;
   const weights = dashboard?.records.filter((record) => record.kind === "weight-check").length ?? 0;
   const brixChecks = dashboard?.records.filter((record) => record.kind === "brix-check").length ?? 0;
@@ -526,11 +667,16 @@ export function QcPage({ session, online }: { session: AuthSession; online: bool
         <div>
           <p className="eyebrow">Run evidence · server confirmed</p>
           <h1>Quality control</h1>
-          <p>Record run evidence, literal label/date-code checks, effective-component and allergen reviews, cleaning verification, and exact-boundary QC sign-off. Every measurement retains its reviewed target snapshot.</p>
+          <p>Record run evidence, plan upcoming label/date-code review, compare literal text, verify effective components and cleaning, and retain exact-boundary QC sign-off. Every measurement retains its reviewed target snapshot.</p>
         </div>
         <div className="flex items-center gap-3">
-          <span className="hidden text-right text-xs text-muted-foreground sm:block">Confirmed read<br /><strong className="font-medium text-foreground">{lastConfirmed ? new Date(lastConfirmed).toLocaleString() : "Not yet"}</strong></span>
-          <button type="button" className="button-secondary px-3" onClick={() => void refresh()} disabled={!online || loading || !canRecord} aria-label="Refresh QC server state"><RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />Refresh</button>
+          <span className="hidden text-right text-xs text-muted-foreground sm:block">Confirmed read<br /><strong className="font-medium text-foreground">{section === "planning"
+            ? planningCachedAt ? new Date(planningCachedAt).toLocaleString() : "Not yet"
+            : lastConfirmed ? new Date(lastConfirmed).toLocaleString() : "Not yet"}</strong></span>
+          <button type="button" className="button-secondary px-3" onClick={() => section === "planning" ? void loadPlanning() : void refresh()}
+            disabled={!online || (section === "planning" ? planningLoading : loading) || !canRecord} aria-label="Refresh QC server state">
+            <RefreshCw className={`h-4 w-4 ${(section === "planning" ? planningLoading : loading) ? "animate-spin" : ""}`} />Refresh
+          </button>
         </div>
       </div>
 
@@ -544,21 +690,24 @@ export function QcPage({ session, online }: { session: AuthSession; online: bool
         <>
           {error ? <div className="error-banner" role="alert">{error}</div> : null}
           {notice ? <div className="notice-banner" role="status">{notice}<button type="button" className="ml-auto underline" onClick={() => setNotice(null)}>Dismiss</button></div> : null}
-          {!online ? <div className="error-banner border-amber-500/40 bg-amber-500/10 text-amber-300" role="status">Read-only offline. All QC recording, reference, and target writes are disabled; reconnect before retrying an unconfirmed request.</div> : null}
+          {!online ? <div className="error-banner border-amber-500/40 bg-amber-500/10 text-amber-300" role="status">Read-only offline. All QC recording, planning, reference, and target writes are disabled; reconnect before retrying an unconfirmed request.</div> : null}
           {pending ? (
             <div className="error-banner border-amber-500/40 bg-amber-500/10 text-amber-300" role="status">
-              <span className="min-w-0 flex-1">One {pending.channel === "target" ? "target change" : pending.channel === "sign-off" ? "QC sign-off" : `${pending.channel} record`} has not been confirmed. Retry the exact request instead of creating another.</span>
+              <span className="min-w-0 flex-1">One {pending.channel === "target" ? "target change"
+                : pending.channel === "sign-off" ? "QC sign-off"
+                  : pending.channel === "planning" ? "planning-list change"
+                    : pending.channel === "planning-review" ? "planning review" : `${pending.channel} record`} has not been confirmed. Retry the exact request instead of creating another.</span>
               <button type="button" className="button-secondary" onClick={retryPending} disabled={!online || saving}>{saving ? "Confirming…" : "Retry same request"}</button>
             </div>
           ) : null}
 
           <div className="mt-6 flex flex-wrap items-end justify-between gap-3 border-b border-border/70 pb-3">
             <div className="flex flex-wrap gap-1" role="tablist" aria-label="QC workspace">
-              {([{ id: "run", label: "Run" }, { id: "verification", label: "Run verification" }, { id: "records", label: `Records${dashboard ? ` (${dashboard.records.length})` : ""}` }, { id: "advisory", label: "Advisory checks" }, { id: "references", label: `References (${references.length})` }, { id: "targets", label: `Targets (${targets.length})` }] as { id: Section; label: string }[]).map((item) => (
+              {([{ id: "run", label: "Run" }, { id: "verification", label: "Run verification" }, { id: "records", label: `Records${dashboard ? ` (${dashboard.records.length})` : ""}` }, { id: "advisory", label: "Advisory checks" }, { id: "planning", label: "Upcoming & review" }, { id: "references", label: `References (${references.length})` }, { id: "targets", label: `Targets (${targets.length})` }] as { id: Section; label: string }[]).map((item) => (
                 <button key={item.id} type="button" role="tab" aria-selected={section === item.id} className={`nav-tab ${section === item.id ? "nav-tab-active" : ""}`} onClick={() => setSection(item.id)}>{item.label}</button>
               ))}
             </div>
-            {(runs.length > 0 || selectedId) && section !== "targets" && section !== "references" ? (
+            {(runs.length > 0 || selectedId) && section !== "targets" && section !== "references" && section !== "planning" ? (
               <label className="w-full text-xs font-medium text-muted-foreground sm:w-auto sm:min-w-72" htmlFor="qc-run-selector">QC run
                 <select id="qc-run-selector" className="field mt-1.5" value={selectedId ?? ""} onChange={(event) => selectRun(event.target.value)} disabled={loading && runs.length === 0}>
                   {!selectedId ? <option value="">Select a run</option> : null}
@@ -638,6 +787,12 @@ export function QcPage({ session, online }: { session: AuthSession; online: bool
               : <section className="panel mt-5"><h2 className="text-lg font-semibold">Select a confirmed run</h2><p className="mt-2 text-sm text-muted-foreground">Advisory checks require a facility-owned run loaded from the server or a labeled confirmed offline view. Offline views remain read-only.</p></section>
           ) : null}
 
+          {section === "planning" ? <div className="mt-5">
+            <QcPlanningManager planning={planning} cachedAt={planningCachedAt} loading={planningLoading}
+              productionDate={planningDate} canManage={canManage} disabled={planningDisabled}
+              onDateChange={(date) => { if (date) setPlanningDate(date); }}
+              onSave={submitPlanning} onReview={submitPlanningReview} />
+          </div> : null}
           {section === "references" ? (
             <div className="mt-5">
               <QcReferenceManager references={references} canManage={canManage} disabled={referenceDisabled}

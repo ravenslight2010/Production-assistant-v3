@@ -128,6 +128,7 @@ function safeRouteName(url) {
   if (url.pathname === "/api/v3/mix-surplus") return "mix.surplus";
   if (url.pathname === "/api/v3/mix-surplus/commands") return "mix.surplus_command";
   if (url.pathname === "/api/v3/qc/targets") return "qc.targets";
+  if (["/api/v3/qc/planning", "/api/v3/qc/planning/review"].includes(url.pathname)) return "qc.planning";
   if (["/api/v3/qc/lots", "/api/v3/qc/weight-checks", "/api/v3/qc/brix-checks"].includes(url.pathname)) return "qc.record";
   if (/^\/api\/v3\/qc\/runs\/[0-9a-f-]{36}$/i.test(url.pathname)) return "qc.dashboard";
   if (url.pathname === "/api/v3/imports") return "imports.collection";

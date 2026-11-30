@@ -51,10 +51,11 @@ approval or operational production approval.
   then proves the identical retry does not advance the schedule revision twice.
   These are emulated-browser boundaries; command idempotency also has actual
   PostgreSQL evidence. Neither establishes physical-device qualification.
-- The supported-upgrade rehearsal defines schema 0032 as the previous boundary,
-  inserts synthetic schedule/receipt state, applies 0033 twice, and verifies
-  state preservation plus an exact replay through the restricted API role.
-  Advance that boundary when later migrations become the supported upgrade.
+- The supported-upgrade rehearsal defines schema 0033 as the previous boundary,
+  inserts synthetic planning list/item/history/receipt state, applies 0034 twice,
+  and verifies state preservation plus an exact replay through the restricted
+  API role before later account fixtures resume. Advance that boundary when
+  later migrations become the supported upgrade.
 
 ## Local checks
 

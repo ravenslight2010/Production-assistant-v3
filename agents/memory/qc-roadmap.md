@@ -7,7 +7,7 @@ constraints and known drift.
 
 ## Status and execution order
 
-As of 2026-11-29, Slices 1–3 are implemented and Slices 4–7 remain approved but
+As of 2026-11-30, Slices 1–4 are implemented and Slices 5–7 remain approved but
 unimplemented. Handle completion as one continuous objective, executed in order:
 
 1. QC evidence foundation, current-run dashboard, lots, weights, Brix, targets.
@@ -29,8 +29,10 @@ Slice 1 is `0024-qc-evidence-foundation.sql`; Slice 2 is
 `0026-qc-run-verification.sql` because
 `0025-active-runs-and-auto-track-debounce.sql` already occupied `0025`. Slice 3
 is `0032-qc-advisory-references.sql` because current `main` uses `0027`–`0031`
-for runtime grants and operational/import features. Later plan migration numbers
-remain provisional until freshly inventoried.
+for runtime grants and operational/import features. Slice 4 is
+`0034-qc-upcoming-planning.sql` because `0033-schedule-qa-and-reorder.sql`
+occupied the next available number. Later plan migration numbers remain
+provisional until freshly inventoried.
 
 Before every migration, inventory current `db/NNNN-*.sql` on freshly fetched
 `main` and choose the next actually available number with a matching `.test.sql`.
@@ -67,6 +69,25 @@ No date decoding, shelf-life inference, expected-text inference, or regulatory/
 shipping conclusion is authorized or implemented. The next slice is Slice 4.
 Manual screen-reader/visual-contrast and physical-device qualification remain
 unrun; no independent V6 review, deployment, or production readiness is claimed.
+
+## Slice 4 verified state — 2026-11-30
+
+Migration `0034-qc-upcoming-planning.sql`, paired SQL tests, planning/review API,
+generated client, confirmed-state storage, planning editor, and authenticated
+real-PostgreSQL journey are implemented. Public tests, the Chromium/Firefox/
+WebKit browser matrix, eight reviewed Chromium visual comparisons, the complete
+fresh/repeat/upgrade database harness, typecheck/build, dependency audit, and
+repository guards passed on the `6250cce1` reconciliation as detailed in
+`research/feature-matrix.md`.
+
+Separate label/date-code lists use canonical applied-recipe and aggregate-only
+committed-import sources. Stable item identity, revision fencing, exact replay,
+all three review states, actor/timestamp/history, and filters are verified.
+Planning records retain `run_id = NULL` and do not mutate schedules, imports, or
+live runs. Slices 5–7 remain pending. Hosted staging, manual screen-reader and
+visual-contrast qualification, physical devices, deployment, and production
+readiness remain unrun or unestablished; no AI or regulatory/shipping authority
+was added.
 
 ## Owner gates
 

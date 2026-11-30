@@ -253,39 +253,43 @@ Pin Unicode NFC/boundary-space cases and prove case/punctuation/internal-space d
 
 ## 7. Slice 4 — Planning and committed-state review
 
-**Depends on:** Slices 1–3 for run context and review projections.
+**Depends on:** Slices 1–3 for QC authorization, evidence, and exact-retry boundaries.
 **Owner gates:** none beyond the existing advisory-only boundary.
-**Migration:** `0028-qc-planning-and-review.sql` plus `.test.sql` (provisional; inventory `main` first).
+**Migration:** `0034-qc-upcoming-planning.sql` plus `.test.sql`; `0028` was already occupied when implemented.
 
 ### Observable outcome
 
-QC staff can see upcoming work from canonical V3 schedules without editing the schedule. Managers can verify or reject the QC review of an already committed import revision or an already applied run recipe/effective-plan snapshot. Decisions survive reload and exact retry. Rejection is visible QC evidence only: it does not Undo an import, alter a run, or block activation.
+QC staff can plan upcoming work for one production date from canonical V3 schedule runs and committed schedule imports without editing either source. Managers can maintain multiple independent shipper-label and date-code lists; add, remove, and reorder items; and record bounded list/item/reviewer notes. Each item supports `pending`, `reviewed`, and `needs-attention` states with actor, timestamp, filters, and complete history. All decisions survive reload and exact retry. `needs-attention` is neutral advisory evidence only: it does not Undo an import, alter a schedule or run, or determine production eligibility or shipping authority.
 
 ### Data and functions
 
-Store planning as a read projection, not a copied schedule. Store import/recipe review decisions in `v3.qc_records`, with committed object ID, exact reviewed revision/snapshot hash, decision, bounded note, actor, and timestamp. Only the latest effective decision for the same fenced object projects as current; prior decisions remain history.
+`v3.qc_planning_lists` stores list identity, production date, kind, revision, and notes. `v3.qc_planning_items` stores stable item/source identities, position, active state, notes, and the server-derived source label/count snapshot. `v3.qc_planning_review_history` is append-only; removed items remain inactive with their history rather than being deleted.
+
+Sources remain projections of canonical `production_schedules.plan` runs and reviewed production-setup recipes, plus committed schedule-import metadata. Applied-recipe items link to a schedule run and recipe code. Committed-import items expose only import ID, filename, aggregate row count, status, and creation timestamp—never workbook rows, source cells, or brand/flavor details. Saving or reviewing an item calls no schedule, import, run-lifecycle, inventory, date-generation, or shelf-life writer.
 
 Functions:
 
-- `v3.get_qc_planning(actor_id, from_date, to_date)`
-- `v3.review_committed_import(actor_id, request_id, import_id, expected_import_revision, decision, note)`
-- `v3.review_applied_recipe(actor_id, request_id, run_id, expected_plan_snapshot_hash, decision, note)`
+- `v3.get_qc_planning(actor_id, production_date)`
+- `v3.list_qc_planning_review(actor_id, production_date, kind, state, query)`
+- `v3.save_qc_planning_list(actor_id, request_id, request_hash, list_id, expected_revision, details)`
+- `v3.review_qc_planning_item(actor_id, request_id, request_hash, list_id, item_id, expected_revision, details)`
 
-Import review validates the existing committed `v3.setup_imports`/applicable import history record and its revision. Recipe review validates the run's immutable applied snapshot plus effective substitutions. Neither function calls import Undo, run lifecycle, inventory, or schedule writers.
+New lists use revision zero; accepted saves and reviews advance the list revision. Exact receipt replay occurs before source or revision re-evaluation, and the same request ID with different bytes is rejected. Item source identity cannot change in place. Planning evidence uses `run_id = NULL`, so it cannot advance run QC high-water marks. Planning reads require `record-qc`; saves and reviews require `manage-qc`.
 
 ### API and UI
 
 Routes:
 
-- `GET /api/v3/qc/planning?from=YYYY-MM-DD&to=YYYY-MM-DD`
-- `POST /api/v3/qc/import-reviews`
-- `POST /api/v3/qc/recipe-reviews`
+- `GET /api/v3/qc/planning?productionDate=YYYY-MM-DD`
+- `POST /api/v3/qc/planning`
+- `GET /api/v3/qc/planning/review?productionDate=YYYY-MM-DD`
+- `POST /api/v3/qc/planning/review`
 
-Add Upcoming and Review areas to QC. Planning identifies scheduled runs and existing/missing QC evidence without treating missing evidence as failed cadence. Review screens identify the exact committed revision/snapshot and show stale-review conflict when it changes. Rejection uses neutral advisory wording.
+Add one Upcoming & review area to QC with separate list kinds, a saved-list selector, canonical source choices, revision-fenced editing, stale-conflict readback, and current-state/kind/text filters. Filtered current-state views retain each item's full review history. Offline shows only labeled confirmed state and disables every planning/review write.
 
 ### Acceptance evidence
 
-Prove canonical schedule/date readback, no schedule mutation, bounded date ranges, committed-only review, revision/snapshot fencing, verify/reject idempotency, superseding review history, exact retry, no Undo/run/eligibility side effects, role/facility denial, reload persistence, and responsive keyboard operation.
+Prove canonical schedule/date readback, aggregate-only imports, multiple independent lists, source validation and identity immutability, add/remove/reorder/notes, revision fencing, all three review states, actor/timestamp/history retention, filters, exact retry, stale conflict without draft loss, no schedule/import/run/eligibility side effects, role/facility denial, restricted function-only access, reload persistence, accessible responsive keyboard operation, and offline write lockout.
 
 ## 8. Slice 5 — Quality history, corrections, and intelligence
 

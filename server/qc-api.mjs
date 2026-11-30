@@ -4,6 +4,8 @@ import { createQcService, QcServiceError } from "../core/qc-service.mjs";
 const QC_ROOT = "/api/v3/qc";
 const TARGETS_PATH = `${QC_ROOT}/targets`;
 const REFERENCES_PATH = `${QC_ROOT}/references`;
+const PLANNING_PATH = `${QC_ROOT}/planning`;
+const PLANNING_REVIEW_PATH = `${QC_ROOT}/planning/review`;
 const RECORD_PATHS = new Map([
   [`${QC_ROOT}/lots`, "lot"],
   [`${QC_ROOT}/weight-checks`, "weight-check"],
@@ -91,6 +93,22 @@ function referenceQuery(url) {
   };
 }
 
+function planningQuery(url, review = false) {
+  const allowed = new Set(review ? ["productionDate", "kind", "state", "query"] : ["productionDate"]);
+  for (const key of url.searchParams.keys()) {
+    if (!allowed.has(key)) throw new QcApiError(400, "The QC planning query contains unsupported fields.");
+    if (url.searchParams.getAll(key).length !== 1) throw new QcApiError(400, "QC planning query fields cannot repeat.");
+  }
+  if (!url.searchParams.has("productionDate")) throw new QcApiError(400, "A QC planning production date is required.");
+  return {
+    productionDate: url.searchParams.get("productionDate"),
+    ...(review ? {
+      kind: url.searchParams.get("kind"), state: url.searchParams.get("state"),
+      query: url.searchParams.get("query"),
+    } : {}),
+  };
+}
+
 function safeStatus(error) {
   if (error instanceof QcApiError || error instanceof QcServiceError) return error.status;
   return 500;
@@ -117,8 +135,8 @@ export function createQcApi({ pool, authenticate, verifyCsrf, logger = () => {} 
     const signOffMatch = SIGN_OFF_PATH.exec(url.pathname);
     const referenceStatusMatch = REFERENCE_STATUS_PATH.exec(url.pathname);
     const recordKind = RECORD_PATHS.get(url.pathname);
-    if (![TARGETS_PATH, REFERENCES_PATH].includes(url.pathname) && !recordKind && !dashboardMatch
-      && !verificationMatch && !signOffMatch && !referenceStatusMatch) return false;
+    if (![TARGETS_PATH, REFERENCES_PATH, PLANNING_PATH, PLANNING_REVIEW_PATH].includes(url.pathname)
+      && !recordKind && !dashboardMatch && !verificationMatch && !signOffMatch && !referenceStatusMatch) return false;
     try {
       const auth = await authenticate(request);
       if (auth?.verified !== true) throw new QcApiError(401, "Sign in to access QC.");
@@ -128,6 +146,39 @@ export function createQcApi({ pool, authenticate, verifyCsrf, logger = () => {} 
       if (url.pathname === REFERENCES_PATH && request.method === "GET") {
         const { filters, cursor } = referenceQuery(url);
         sendJson(response, 200, await service.listReferences({ auth, filters, cursor }));
+        return true;
+      }
+      if (url.pathname === PLANNING_PATH && request.method === "GET") {
+        const { productionDate } = planningQuery(url);
+        sendJson(response, 200, await service.getPlanning({ auth, productionDate }));
+        return true;
+      }
+      if (url.pathname === PLANNING_REVIEW_PATH && request.method === "GET") {
+        sendJson(response, 200, await service.listPlanningReview({ auth, filters: planningQuery(url, true) }));
+        return true;
+      }
+      if (url.pathname === PLANNING_PATH && request.method === "POST") {
+        noQuery(url);
+        const body = await readJsonBody(request);
+        exactKeys(body, ["requestId", "listId", "expectedRevision", "details"]);
+        const result = await service.savePlanningList({
+          auth, requestId: body.requestId, listId: body.listId,
+          expectedRevision: body.expectedRevision, details: body.details,
+        });
+        const status = result.outcome === "conflict" ? 409
+          : !result.replayed && body.expectedRevision === 0 ? 201 : 200;
+        sendJson(response, status, result);
+        return true;
+      }
+      if (url.pathname === PLANNING_REVIEW_PATH && request.method === "POST") {
+        noQuery(url);
+        const body = await readJsonBody(request);
+        exactKeys(body, ["requestId", "listId", "itemId", "expectedRevision", "details"]);
+        const result = await service.reviewPlanningItem({
+          auth, requestId: body.requestId, listId: body.listId, itemId: body.itemId,
+          expectedRevision: body.expectedRevision, details: body.details,
+        });
+        sendJson(response, result.outcome === "conflict" ? 409 : result.replayed ? 200 : 201, result);
         return true;
       }
       noQuery(url);
@@ -201,8 +252,9 @@ export function createQcApi({ pool, authenticate, verifyCsrf, logger = () => {} 
         return true;
       }
 
-      const allowed = dashboardMatch || ([TARGETS_PATH, REFERENCES_PATH].includes(url.pathname) && !recordKind)
-        ? ([TARGETS_PATH, REFERENCES_PATH].includes(url.pathname) ? "GET, POST" : "GET") : "POST";
+      const allowed = dashboardMatch ? "GET"
+        : [TARGETS_PATH, REFERENCES_PATH, PLANNING_PATH, PLANNING_REVIEW_PATH].includes(url.pathname) && !recordKind
+          ? "GET, POST" : "POST";
       sendJson(response, 405, { error: "This QC method is not allowed." }, { Allow: allowed });
       return true;
     } catch (error) {
@@ -212,7 +264,8 @@ export function createQcApi({ pool, authenticate, verifyCsrf, logger = () => {} 
           event: "v3.qc.request_failed",
           method: request.method,
           route: dashboardMatch ? "qc.dashboard" : url.pathname === TARGETS_PATH ? "qc.targets"
-            : url.pathname === REFERENCES_PATH || referenceStatusMatch ? "qc.references" : "qc.record",
+            : url.pathname === REFERENCES_PATH || referenceStatusMatch ? "qc.references"
+              : url.pathname === PLANNING_PATH || url.pathname === PLANNING_REVIEW_PATH ? "qc.planning" : "qc.record",
           errorName: typeof error?.name === "string" ? error.name.slice(0, 80) : "UnknownError",
           requestId: request.v3RequestId ?? randomUUID(),
         });

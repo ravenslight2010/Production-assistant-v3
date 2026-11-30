@@ -33,6 +33,10 @@ const SQL = {
   verification: "SELECT v3.verify_qc_cleaning($1::uuid, $2::text, $3::text, $4::uuid, $5::jsonb) AS result",
   signOff: "SELECT v3.sign_off_qc_run($1::uuid, $2::text, $3::text, $4::uuid, $5::bigint) AS result",
   target: "SELECT v3.save_qc_target($1::uuid, $2::text, $3::text, $4::text, $5::bigint, $6::jsonb) AS result",
+  planning: "SELECT v3.get_qc_planning($1::uuid, $2::date) AS result",
+  planningReview: "SELECT v3.list_qc_planning_review($1::uuid, $2::date, $3::text, $4::text, $5::text) AS result",
+  planningList: "SELECT v3.save_qc_planning_list($1::uuid, $2::text, $3::text, $4::uuid, $5::bigint, $6::jsonb) AS result",
+  planningItemReview: "SELECT v3.review_qc_planning_item($1::uuid, $2::text, $3::text, $4::uuid, $5::uuid, $6::bigint, $7::jsonb) AS result",
 };
 
 export class QcServiceError extends Error {
@@ -244,6 +248,80 @@ function referenceCursor(value) {
   return value;
 }
 
+function isPlanningDate(value) {
+  if (typeof value !== "string" || !DATE.test(value)) return false;
+  const parsed = new Date(`${value}T00:00:00.000Z`);
+  return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
+}
+
+function planningDate(value) {
+  if (!isPlanningDate(value)) throw invalid("Enter a valid QC planning production date.");
+  return value;
+}
+
+function normalizePlanningList(details) {
+  exactKeys(details, ["productionDate", "kind", "notes", "items"]);
+  if (!["label", "date-code"].includes(details.kind)) throw invalid("Choose a label or date-code planning list.");
+  if (!Array.isArray(details.items) || details.items.length > 200) {
+    throw invalid("A QC planning list must contain at most 200 items.");
+  }
+  const itemIds = new Set();
+  const sourceKeys = new Set();
+  const items = details.items.map((item) => {
+    exactKeys(item, ["itemId", "sourceKind", "scheduleRunId", "recipeCode", "importId", "notes"]);
+    const itemId = uuid(item.itemId, "itemId");
+    if (itemIds.has(itemId)) throw invalid("QC planning item IDs cannot repeat.");
+    itemIds.add(itemId);
+    const base = { itemId, sourceKind: item.sourceKind, notes: text(item.notes, "Item notes", 1000, { allowEmpty: true }) };
+    if (item.sourceKind === "applied-recipe") {
+      if (item.importId !== null || typeof item.recipeCode !== "string" || !CODE.test(item.recipeCode)) {
+        throw invalid("Choose an applied schedule recipe.");
+      }
+      const scheduleRunId = uuid(item.scheduleRunId, "scheduleRunId");
+      const sourceKey = `${scheduleRunId}:${item.recipeCode.toLowerCase()}`;
+      if (sourceKeys.has(sourceKey)) throw invalid("Each applied recipe can appear only once in a planning list.");
+      sourceKeys.add(sourceKey);
+      return { ...base, scheduleRunId, recipeCode: item.recipeCode, importId: null };
+    }
+    if (item.sourceKind === "committed-import") {
+      if (item.scheduleRunId !== null || item.recipeCode !== null) {
+        throw invalid("Choose a committed schedule import aggregate.");
+      }
+      const importId = uuid(item.importId, "importId");
+      if (sourceKeys.has(importId)) throw invalid("Each committed import can appear only once in a planning list.");
+      sourceKeys.add(importId);
+      return { ...base, scheduleRunId: null, recipeCode: null, importId };
+    }
+    throw invalid("Choose an applied recipe or committed import.");
+  });
+  return {
+    productionDate: planningDate(details.productionDate), kind: details.kind,
+    notes: text(details.notes, "List notes", 1000, { allowEmpty: true }), items,
+  };
+}
+
+function normalizePlanningReview(details) {
+  exactKeys(details, ["state", "notes"]);
+  if (!["pending", "reviewed", "needs-attention"].includes(details.state)) {
+    throw invalid("Choose pending, reviewed, or needs attention.");
+  }
+  return { state: details.state, notes: text(details.notes, "Review notes", 1000, { allowEmpty: true }) };
+}
+
+function normalizePlanningFilters(filters) {
+  exactKeys(filters, ["productionDate", "kind", "state", "query"]);
+  const kind = filters.kind ?? null;
+  const state = filters.state ?? null;
+  if (kind !== null && !["label", "date-code"].includes(kind)) throw invalid("Planning kind filter is invalid.");
+  if (state !== null && !["pending", "reviewed", "needs-attention"].includes(state)) {
+    throw invalid("Planning review-state filter is invalid.");
+  }
+  const query = filters.query === null || filters.query === undefined
+    || (typeof filters.query === "string" && filters.query.trim() === "") ? null
+    : text(filters.query, "Planning search", 160);
+  return { productionDate: planningDate(filters.productionDate), kind, state, query };
+}
+
 function normalizeTarget(details) {
   exactKeys(details, ["kind", "unit", "minimum", "maximum", "active"]);
   if (!["weight", "brix"].includes(details.kind)) throw invalid("Choose a weight or Brix target.");
@@ -271,6 +349,7 @@ function storageError(error) {
     case "P0002": return new QcServiceError("NOT_FOUND", "That QC run or record is no longer available.", 404);
     case "42501": return new QcServiceError("FORBIDDEN", "Your role cannot complete this QC action.", 403);
     case "P2002": return new QcServiceError("IDEMPOTENCY_CONFLICT", "This request ID was already used for different QC details.", 409);
+    case "22007":
     case "22023":
     case "22P02":
     case "23514": return new QcServiceError("INVALID_REQUEST", "The QC values are invalid. Review them and try again.", 400);
@@ -562,6 +641,92 @@ function validMutation(value, runId, expectedKind = null) {
     && value.records.some((record) => JSON.stringify(record) === JSON.stringify(value.record));
 }
 
+function validPlanningReview(value) {
+  return sameKeys(value, ["revision", "state", "notes", "actorId", "reviewedAt"])
+    && Number.isSafeInteger(value.revision) && value.revision >= 1
+    && ["pending", "reviewed", "needs-attention"].includes(value.state)
+    && typeof value.notes === "string" && value.notes.length <= 1000 && !CONTROL.test(value.notes)
+    && UUID.test(value.actorId) && TIMESTAMP.test(value.reviewedAt);
+}
+
+function validPlanningItem(value) {
+  if (!sameKeys(value, ["itemId", "position", "active", "sourceKind", "scheduleRunId", "recipeCode",
+    "importId", "sourceLabel", "sourceCount", "notes", "currentReview", "reviews"])
+    || !UUID.test(value.itemId) || !Number.isSafeInteger(value.position)
+    || value.position < 0 || typeof value.active !== "boolean"
+    || !["applied-recipe", "committed-import"].includes(value.sourceKind)
+    || typeof value.sourceLabel !== "string" || value.sourceLabel.length < 1
+    || value.sourceLabel.length > 500 || CONTROL.test(value.sourceLabel)
+    || typeof value.notes !== "string" || value.notes.length > 1000 || CONTROL.test(value.notes)
+    || !Array.isArray(value.reviews) || !value.reviews.every(validPlanningReview)
+    || !value.reviews.every((review, index) => index === 0
+      || value.reviews[index - 1].revision > review.revision)
+    || !(value.currentReview === null || validPlanningReview(value.currentReview))) return false;
+  if (JSON.stringify(value.currentReview) !== JSON.stringify(value.reviews[0] ?? null)) return false;
+  if (value.sourceKind === "applied-recipe") {
+    return UUID.test(value.scheduleRunId) && typeof value.recipeCode === "string" && CODE.test(value.recipeCode)
+      && value.importId === null && value.sourceCount === null;
+  }
+  return value.scheduleRunId === null && value.recipeCode === null && UUID.test(value.importId)
+    && Number.isSafeInteger(value.sourceCount) && value.sourceCount >= 0 && value.sourceCount <= 2000;
+}
+
+function validPlanningList(value, listId = null) {
+  return sameKeys(value, ["listId", "productionDate", "kind", "revision", "notes", "createdBy", "createdAt",
+    "updatedBy", "updatedAt", "items"])
+    && UUID.test(value.listId) && (listId === null || value.listId === listId)
+    && isPlanningDate(value.productionDate) && ["label", "date-code"].includes(value.kind)
+    && Number.isSafeInteger(value.revision) && value.revision >= 1
+    && typeof value.notes === "string" && value.notes.length <= 1000 && !CONTROL.test(value.notes)
+    && UUID.test(value.createdBy) && TIMESTAMP.test(value.createdAt)
+    && UUID.test(value.updatedBy) && TIMESTAMP.test(value.updatedAt)
+    && Array.isArray(value.items) && value.items.every(validPlanningItem)
+    && new Set(value.items.map((item) => item.itemId)).size === value.items.length
+    && value.items.filter((item) => item.active).every((item, index, active) => item.position === index
+      && active.every((other) => other === item || other.itemId !== item.itemId));
+}
+
+function validPlanning(value, productionDate) {
+  if (!sameKeys(value, ["productionDate", "schedule", "committedImports", "lists"])
+    || value.productionDate !== productionDate || !sameKeys(value.schedule, ["revision", "runs"])
+    || !Number.isSafeInteger(value.schedule.revision) || value.schedule.revision < 0
+    || !Array.isArray(value.schedule.runs) || value.schedule.runs.length > 100
+    || !Array.isArray(value.committedImports) || !Array.isArray(value.lists)) return false;
+  if (!value.schedule.runs.every((run) => sameKeys(run,
+    ["runId", "productCode", "productionSetupCode", "targetCases", "recipes"])
+    && UUID.test(run.runId) && CODE.test(run.productCode) && CODE.test(run.productionSetupCode)
+    && Number.isSafeInteger(run.targetCases) && run.targetCases >= 1 && run.targetCases <= 1_000_000
+    && Array.isArray(run.recipes) && run.recipes.length <= 20
+    && run.recipes.every((recipe) => sameKeys(recipe, ["code", "name"])
+      && typeof recipe.code === "string" && CODE.test(recipe.code)
+      && typeof recipe.name === "string" && recipe.name.length >= 1 && recipe.name.length <= 200))) return false;
+  if (!value.committedImports.every((item) => sameKeys(item,
+    ["importId", "fileName", "rowCount", "status", "createdAt"])
+    && UUID.test(item.importId) && typeof item.fileName === "string" && item.fileName.length <= 500
+    && Number.isSafeInteger(item.rowCount) && item.rowCount >= 0 && item.rowCount <= 2000
+    && ["staged", "applied", "undone"].includes(item.status) && TIMESTAMP.test(item.createdAt))) return false;
+  return value.lists.every((list) => validPlanningList(list) && list.productionDate === productionDate);
+}
+
+function validPlanningReviewItems(value, productionDate) {
+  return sameKeys(value, ["productionDate", "items"]) && value.productionDate === productionDate
+    && Array.isArray(value.items) && value.items.every((item) => {
+      if (!sameKeys(item, ["itemId", "position", "active", "sourceKind", "scheduleRunId", "recipeCode",
+        "importId", "sourceLabel", "sourceCount", "notes", "currentReview", "reviews",
+        "listId", "productionDate", "kind", "listRevision"])) return false;
+      const { listId, productionDate: itemDate, kind, listRevision, ...planningItem } = item;
+      return UUID.test(listId) && itemDate === productionDate && ["label", "date-code"].includes(kind)
+        && Number.isSafeInteger(listRevision) && listRevision >= 1 && validPlanningItem(planningItem);
+    });
+}
+
+function validPlanningMutation(value, listId) {
+  return sameKeys(value, ["outcome", "replayed", "list"])
+    && ["accepted", "conflict"].includes(value.outcome) && typeof value.replayed === "boolean"
+    && (value.list === null || validPlanningList(value.list, listId))
+    && (value.outcome !== "accepted" || value.list !== null);
+}
+
 export function createQcService({ query }) {
   if (typeof query !== "function") throw new TypeError("A parameterized database query function is required.");
 
@@ -683,6 +848,56 @@ export function createQcService({ query }) {
             || (value.outcome === "conflict" && value.replayed === false
               && value.expectedHighWaterMark === normalizedHighWaterMark
               && validEmbeddedDashboard(value, normalizedRunId))));
+    },
+
+    async getPlanning({ auth, productionDate }) {
+      identity(auth, "record-qc");
+      const normalizedDate = planningDate(productionDate);
+      return execute(SQL.planning, [auth.actorId.toLowerCase(), normalizedDate],
+        (value) => validPlanning(value, normalizedDate));
+    },
+
+    async listPlanningReview({ auth, filters }) {
+      identity(auth, "record-qc");
+      const normalized = normalizePlanningFilters(filters);
+      return execute(SQL.planningReview, [auth.actorId.toLowerCase(), normalized.productionDate,
+        normalized.kind, normalized.state, normalized.query],
+      (value) => validPlanningReviewItems(value, normalized.productionDate));
+    },
+
+    async savePlanningList({ auth, requestId, listId, expectedRevision, details }) {
+      const actor = identity(auth, "manage-qc");
+      const normalizedRequestId = uuid(requestId, "requestId");
+      const normalizedListId = uuid(listId, "listId");
+      if (!Number.isSafeInteger(expectedRevision) || expectedRevision < 0) {
+        throw invalid("Planning-list revision is invalid.");
+      }
+      const normalizedDetails = normalizePlanningList(details);
+      const requestHash = hashRequest({
+        facilityId: actor.facilityId, actorId: actor.actorId, requestId: normalizedRequestId,
+        listId: normalizedListId, expectedRevision, details: normalizedDetails,
+      });
+      return execute(SQL.planningList, [actor.actorId, normalizedRequestId, requestHash, normalizedListId,
+        expectedRevision, JSON.stringify(normalizedDetails)],
+      (value) => validPlanningMutation(value, normalizedListId));
+    },
+
+    async reviewPlanningItem({ auth, requestId, listId, itemId, expectedRevision, details }) {
+      const actor = identity(auth, "manage-qc");
+      const normalizedRequestId = uuid(requestId, "requestId");
+      const normalizedListId = uuid(listId, "listId");
+      const normalizedItemId = uuid(itemId, "itemId");
+      if (!Number.isSafeInteger(expectedRevision) || expectedRevision < 1) {
+        throw invalid("Planning-list revision is invalid.");
+      }
+      const normalizedDetails = normalizePlanningReview(details);
+      const requestHash = hashRequest({
+        facilityId: actor.facilityId, actorId: actor.actorId, requestId: normalizedRequestId,
+        listId: normalizedListId, itemId: normalizedItemId, expectedRevision, details: normalizedDetails,
+      });
+      return execute(SQL.planningItemReview, [actor.actorId, normalizedRequestId, requestHash,
+        normalizedListId, normalizedItemId, expectedRevision, JSON.stringify(normalizedDetails)],
+      (value) => validPlanningMutation(value, normalizedListId));
     },
 
     async saveTarget({ auth, requestId, targetKey: key, expectedRevision, details }) {
