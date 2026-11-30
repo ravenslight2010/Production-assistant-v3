@@ -13,6 +13,12 @@ esac
 evidence_dir="test-results/browser-failure/${engine}"
 log_path="${evidence_dir}/test.log"
 temp_screenshots_dir="${V3_BROWSER_TEMP_SCREENSHOTS_DIR:-/tmp}"
+browser_test_script="test:browser"
+
+# WebKit tests share a constrained hosted macOS runner; avoid competing file workers.
+if [[ "$engine" == "webkit" ]]; then
+  browser_test_script="test:browser:webkit"
+fi
 
 rm -rf "$evidence_dir" test-results/qc-visual
 find "$temp_screenshots_dir" -maxdepth 1 -type f -name 'v3-*.png' -delete
@@ -23,7 +29,7 @@ set -o pipefail
 BROWSER="$engine" \
   BROWSER_ENGINE="$engine" \
   V3_BROWSER_FAILURE_EVIDENCE_DIR="$evidence_dir" \
-  pnpm test:browser 2>&1 | tee "$log_path"
+  pnpm "$browser_test_script" 2>&1 | tee "$log_path"
 test_status="${PIPESTATUS[0]}"
 set -e
 

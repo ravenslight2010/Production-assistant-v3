@@ -39,7 +39,7 @@ jobs:
           name: browser-failure-safari-ios-webkit-${{ github.run_id }}-${{ github.run_attempt }}
           path: test-results/browser-failure/webkit/
           if-no-files-found: warn
-          retention-days: 1
+          retention-days: 30
       - name: Link Safari iOS failure evidence
         if: ${{ !cancelled() && steps.browser.outcome == 'failure' && steps.upload-evidence.outputs.artifact-url != '' }}
         env:
