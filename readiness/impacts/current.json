@@ -1,10 +1,10 @@
 {
   "version": "v3-impact/1",
-  "base": "f5bb75b082db0ee1c93e00281f8eb54ff03d0b73",
+  "base": "603ab00e7b0b832937bfb25cbad78b76bfc572d4",
   "entries": [
     {
       "capability": "readiness",
-      "sourceDigest": "6999a37343560b91e8ac6da16c2997d818336ef46ad1461f3afb0dfde90b11a3",
+      "sourceDigest": "8cc6c6b07c1b3c3b21ed8d03f6306809ae9a0e4b2e6af51d4cfdae5e1ab79adc",
       "invariants": [
         "exact-revision",
         "fail-closed",
@@ -18,7 +18,7 @@
         "scripts/readiness-workflows.test.mjs"
       ],
       "mode": "extended",
-      "explanation": "Failures now identify only a numbered, allowlisted private suite, never its title or workbook details. A regression confirms diagnostics omit synthetic customer data while preserving fail-closed status and the existing private-input and isolation checks."
+      "explanation": "Private importer failures now report only allowlisted category codes and bounded missing/hash counts, distinguishing capacity and floor-example issues without filenames or workbook values. Regression checks reject injected diagnostic keys and preserve fail-closed qualification."
     }
   ]
 }
