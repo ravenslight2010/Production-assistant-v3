@@ -5,6 +5,8 @@ import path from "node:path";
 const SHA = /^[a-f0-9]{40}$/u;
 const DIGEST = /^[a-f0-9]{64}$/u;
 const repositoryName = /^[a-zA-Z0-9_.-]+\/[a-zA-Z0-9_.-]+$/u;
+const MAX_METADATA_RESPONSE_CHARS = 8_000_000;
+const MAX_BLOB_RESPONSE_CHARS = 44_000_000;
 export function validPrivateConfiguration(config) {
   return config?.mode === "github-hosted" && repositoryName.test(config.repository)
     && SHA.test(config.revision) && DIGEST.test(config.manifestDigest)
@@ -28,7 +30,10 @@ export async function retrievePrivateFixtures(config, destination, {
     });
     if (!response.ok) throw new Error("private-inputs-unavailable");
     const text = await response.text();
-    if (text.length > 8_000_000) throw new Error("private-inputs-oversized");
+    const maxResponseChars = route.startsWith("/git/blobs/")
+      ? MAX_BLOB_RESPONSE_CHARS
+      : MAX_METADATA_RESPONSE_CHARS;
+    if (text.length > maxResponseChars) throw new Error("private-inputs-oversized");
     return JSON.parse(text);
   };
   const repository = await get("");
