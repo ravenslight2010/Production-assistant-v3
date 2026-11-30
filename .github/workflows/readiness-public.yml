@@ -22,7 +22,9 @@ jobs:
       fail-fast: false
       matrix:
         lane: [contract, public, database, chromium, firefox, webkit, dependencies, coverage]
-    runs-on: ${{ matrix.lane == 'webkit' && 'macos-latest' || 'ubuntu-latest' }}
+    # Keep the full WebKit behavior suite on Linux; Safari iPhone/iPad coverage
+    # remains in the separate macOS pull-request workflow.
+    runs-on: ubuntu-latest
     timeout-minutes: 40
     env:
       V3_SKIP_PRIVATE_SOURCE_CORPUS: "true"

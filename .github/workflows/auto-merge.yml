@@ -36,13 +36,50 @@ jobs:
           PR_URL: ${{ github.event.pull_request.html_url }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          # Fail the job (and skip merge) if any other check failed or was cancelled
-          failed=$(gh pr checks "$PR_URL" --json name,state,conclusion --jq '[.[] | select(.name != "auto-merge") | select(.conclusion == "FAILURE" or .conclusion == "CANCELLED" or .conclusion == "TIMED_OUT" or .conclusion == "ACTION_REQUIRED")] | length' 2>/dev/null || echo 1)
-          if [ "$failed" != "0" ]; then
-            echo "One or more checks failed or were cancelled. Not merging."
+          # gh exits nonzero for some non-failing states (for example skipped
+          # advisory checks). Preserve its JSON output and classify states.
+          checks_json="$(gh pr checks "$PR_URL" --json name,state 2>/dev/null || true)"
+          if ! CHECKS_JSON="$checks_json" node --input-type=module <<'CHECKS'
+          let checks;
+          try {
+            checks = JSON.parse(process.env.CHECKS_JSON ?? "");
+          } catch {
+            console.error("GitHub check results were not valid JSON.");
+            process.exit(1);
+          }
+
+          if (!Array.isArray(checks) || checks.length === 0) {
+            console.error("GitHub returned no check results; refusing to merge.");
+            process.exit(1);
+          }
+
+          if (checks.some((check) => !check || typeof check.name !== "string" || !check.name.trim())) {
+            console.error("GitHub returned a check without a valid name; refusing to merge.");
+            process.exit(1);
+          }
+
+          const otherChecks = checks.filter((check) => check.name.toLowerCase() !== "auto-merge");
+          if (otherChecks.length === 0) {
+            console.error("No checks other than auto-merge were returned; refusing to merge.");
+            process.exit(1);
+          }
+
+          const nonBlockingConclusions = new Set(["success", "skipped", "neutral"]);
+          const blockingChecks = otherChecks.filter((check) => {
+            const state = String(check.state ?? "").toLowerCase();
+            return !nonBlockingConclusions.has(state);
+          });
+
+          if (blockingChecks.length > 0) {
+            console.error(`Checks are not successful: ${blockingChecks.map((check) => check.name).join(", ")}`);
+            process.exit(1);
+          }
+          CHECKS
+          then
+            echo "One or more checks failed, were cancelled, or could not be verified. Not merging."
             gh pr checks "$PR_URL" || true
             exit 1
           fi
-          echo "All other checks passed. Enabling auto-merge / merging..."
+          echo "All other checks passed or were explicitly skipped. Enabling auto-merge / merging..."
           # Use --auto so it respects any required checks; fall back to direct merge if already green
           gh pr merge --squash --delete-branch --auto "$PR_URL" || gh pr merge --squash --delete-branch "$PR_URL"

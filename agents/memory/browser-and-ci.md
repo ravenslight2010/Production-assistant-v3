@@ -1,7 +1,6 @@
 # Browser and hosted CI memory
 
-Current topology verified against the test-hardening working tree based on
-`5133ca3744b9de600c7ffd404100e1f81761f84a` on 2026-11-29. Re-read the workflows
+Current topology verified against V3 main on 2026-11-30. Re-read the workflows
 before relying on this map.
 
 ## Repository-native browser tests
@@ -17,6 +16,12 @@ before relying on this map.
   coverage remains applicable.
 - Visual failures may write ignored `test-results/qc-visual/` diagnostics; these
   are not reviewed baselines and must not be committed.
+- On the constrained Replit Linux host, the full Firefox suite in default
+  parallel mode hit the shell's five-minute limit. The first reported recovery
+  test passed alone in 25 seconds, and the serialized full suite completed with
+  61 passed, 8 Chromium-only visual skips, and 0 failures. The hosted Firefox
+  lane also passed. For local timeouts, isolate or serialize before changing
+  assertions; hosted CI is the full acceptance check.
 
 Procedure: [Run browser tests](../skills/run-browser-tests.md).
 
@@ -35,11 +40,13 @@ The stable required `test` job fails unless unit/API/database checks, all three
 browser engines, and that audit all succeed. Direct pushes to `main` are blocked;
 open a pull request and wait for its required checks before merge.
 
-`Repair` runs only for a failed pull-request `Test` workflow, so a skip after a
-successful push is expected. Windows 10/11 run automatically on `windows-latest`
-for pushes and pull requests to `main`; they are hosted Windows browser checks,
-not physical-device qualification. None of the browser workflows is
-physical-device evidence by itself.
+The full WebKit behavioral matrix uses GitHub-hosted Ubuntu. The separate
+`Safari iOS` workflow keeps WebKit iPhone/iPad viewport coverage on
+`macos-latest` for pull requests. `Repair` runs only for a failed pull-request
+`Test` workflow, so a skip after a successful push is expected. The automatic
+readiness matrix has a hosted Windows lane; the separate Windows 10/11 workflows
+are manual-dispatch jobs on `windows-latest`, not self-hosted runners. None of
+the browser workflows is physical-device evidence by itself.
 
 `Browser stability` is scheduled weekly and manually dispatchable. It repeats
 `accounts`, `inventory`, and `schedule` three times on Ubuntu WebKit and Windows
@@ -94,6 +101,19 @@ commits. Browser emulation is not physical Android/iOS evidence; manual
 screen-reader and visual-contrast qualification remain unrun.
 
 ## Repairs already made — do not regress them
+
+- A main readiness run can be red without a failed browser assertion: the
+  required WebKit job was cancelled with `runner_id=0`, no runner name and no
+  steps, while the same merged source passed the PR WebKit lane in 373 seconds.
+  The readiness report correctly marked WebKit evidence missing and the stable
+  test check abandoned. The full behavior matrix now uses Ubuntu-hosted WebKit;
+  the separate macOS Safari iPhone/iPad workflow remains in place.
+  **Why:** The macOS job was never assigned a runner before it was cancelled;
+  changing the test assertion or treating missing evidence as success would hide
+  an infrastructure gap.
+  **How to apply:** For a cancelled hosted job, inspect `runner_id`, runner name
+  and steps before debugging browser assertions. Keep required evidence
+  fail-closed, and route engine coverage to an available hosted runner.
 
 - Six multi-engine harnesses once ran `which chromium` unconditionally on macOS
   even though the resulting path was unused. Safari failed before WebKit could
