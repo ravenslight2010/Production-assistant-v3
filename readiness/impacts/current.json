@@ -1,25 +1,5 @@
 {
   "version": "v3-impact/1",
-  "base": "b1eece3fee7d796154acfdc9c35d4afe85435975",
-  "entries": [
-    {
-      "capability": "readiness",
-      "sourceDigest": "a4c212451d8c17d70b3ab41148205a5c82fc8b2e1241df69d9b091d6c8154953",
-      "invariants": [
-        "exact-revision",
-        "fail-closed",
-        "no-private-leak",
-        "coverage-traceability"
-      ],
-      "tests": [
-        "scripts/readiness-private.test.mjs",
-        "scripts/readiness-coverage.test.mjs",
-        "scripts/readiness-evidence.test.mjs",
-        "scripts/readiness-runner.test.mjs",
-        "scripts/readiness-workflows.test.mjs"
-      ],
-      "mode": "extended",
-      "explanation": "The floor-flow test now feeds the current protected dough expectation into station planning; stale workbook pins and one outdated fixed yield are removed while parser and manifest checks remain exact."
-    }
-  ]
+  "base": "e1710c380b78635d67b17a81911b2356828bf13b",
+  "entries": []
 }

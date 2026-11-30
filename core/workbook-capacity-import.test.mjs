@@ -221,7 +221,11 @@ test("matches exact private expectations for every dough procedure and shipping 
   const approvedRow = doughResults.find((row) => row.name === "12'' Aldo");
   if (!approvedRow) diagnostics.add("dough-anchor");
   else {
-    if (!Number.isFinite(approvedRow.doughballYield) || approvedRow.doughballYield <= 0) {
+    const formulaBacked = approvedRow.source.yieldIsFormula === true;
+    const hasPositiveLiteralYield = Number.isFinite(approvedRow.doughballYield)
+      && approvedRow.doughballYield > 0;
+    if ((formulaBacked && approvedRow.doughballYield !== null)
+      || (!formulaBacked && !hasPositiveLiteralYield)) {
       diagnostics.add("dough-yield");
     }
     if (approvedRow.source.yieldCell !== "Sheet1!E32") diagnostics.add("dough-citation");
