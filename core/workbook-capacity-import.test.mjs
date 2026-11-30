@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import * as XLSX from "xlsx";
 import {
   listPrivateSourceCorpusFiles,
@@ -187,30 +188,49 @@ test("matches exact private expectations for every dough procedure and shipping 
   const expectationsPath = path.resolve(process.env.V3_PRIVATE_SOURCE_EXPECTATIONS
     || path.join(path.dirname(path.dirname(corpusRoot)), "parser-expectations.json"));
   const expectations = JSON.parse(await readFile(expectationsPath, "utf8"));
-  assert.equal(expectations.schemaVersion, "v3-source-parser-expectations/2");
+  const diagnostics = new Set();
+  if (expectations.schemaVersion !== "v3-source-parser-expectations/2") diagnostics.add("schema");
   const files = listPrivateSourceCorpusFiles(corpusRoot)
     .filter((file) => file.family === "dough" || file.family === "shipping");
-  assert.deepEqual(Object.keys(expectations.capacity).sort(),
-    files.map((file) => file.relativePath).sort(),
-    "Every current dough and shipping workbook needs exact parser expectations");
+  const expectedPaths = Object.keys(expectations.capacity ?? {}).sort();
+  const actualPaths = files.map((file) => file.relativePath).sort();
+  if (!isDeepStrictEqual(expectedPaths, actualPaths)) diagnostics.add("inventory");
 
   const doughResults = [];
   const shippingResults = [];
   for (const file of files) {
-    assert.equal(file.format, ".xlsx", `${file.relativePath} requires deterministic format support before qualification`);
-    const expected = expectations.capacity[file.relativePath];
-    const parsed = file.family === "dough"
-      ? parseDoughCapacityWorkbook(await readFile(file.absolutePath), path.basename(file.relativePath))
-      : parseShippingCapacityWorkbook(await readFile(file.absolutePath), path.basename(file.relativePath));
-    assert.equal(expected.parser, file.family === "dough" ? "dough-procedure" : "shipping-guide");
-    assert.equal(parsed.fileSha256, expected.sha256, `${file.relativePath} source hash`);
-    assert.deepEqual(parsed, expected.result, `${file.relativePath} exact parsed rows and citations`);
-    (file.family === "dough" ? doughResults : shippingResults).push(...parsed.rows);
+    const familyCode = file.family === "dough" ? "dough" : "shipping";
+    if (file.format !== ".xlsx") diagnostics.add(`${familyCode}-format`);
+    const expected = expectations.capacity?.[file.relativePath];
+    if (!expected) diagnostics.add(`${familyCode}-expectation`);
+    try {
+      const parsed = file.family === "dough"
+        ? parseDoughCapacityWorkbook(await readFile(file.absolutePath), path.basename(file.relativePath))
+        : parseShippingCapacityWorkbook(await readFile(file.absolutePath), path.basename(file.relativePath));
+      if (expected) {
+        const parser = file.family === "dough" ? "dough-procedure" : "shipping-guide";
+        if (expected.parser !== parser) diagnostics.add(`${familyCode}-parser`);
+        if (parsed.fileSha256 !== expected.sha256) diagnostics.add(`${familyCode}-hash`);
+        if (!isDeepStrictEqual(parsed, expected.result)) diagnostics.add(`${familyCode}-output`);
+      }
+      (file.family === "dough" ? doughResults : shippingResults).push(...parsed.rows);
+    } catch {
+      diagnostics.add(`${familyCode}-execution`);
+    }
   }
   const approvedRow = doughResults.find((row) => row.name === "12'' Aldo");
-  assert.equal(approvedRow?.doughballYield, 645.19);
-  assert.equal(approvedRow?.source.yieldCell, "Sheet1!E32");
-  assert.ok(shippingResults.some((row) => row.name === "Aldo's" && row.pizzasPerCase === 12));
+  if (!approvedRow) diagnostics.add("dough-anchor");
+  else {
+    if (approvedRow.doughballYield !== 645.19) diagnostics.add("dough-yield");
+    if (approvedRow.source.yieldCell !== "Sheet1!E32") diagnostics.add("dough-citation");
+  }
+  if (!shippingResults.some((row) => row.name === "Aldo's" && row.pizzasPerCase === 12)) {
+    diagnostics.add("shipping-anchor");
+  }
+  if (diagnostics.size) {
+    console.log(`READINESS_PRIVATE_DIAG:capacity:${[...diagnostics].sort().join(",")}`);
+    assert.fail("Private capacity expectations require review; see bounded category identifiers");
+  }
 });
 
 test("rejects invalid workbooks and unsupported file families explicitly", () => {

@@ -30,6 +30,41 @@ function privateFailureSuites(output, contract) {
     failedLines.some((line) => line.includes(title)) ? [index + 1] : []);
 }
 
+const PRIVATE_CAPACITY_DIAGNOSTICS = Object.freeze({
+  inventory: "i", schema: "c",
+  "dough-format": "df", "dough-expectation": "de", "dough-parser": "dp",
+  "dough-hash": "dh", "dough-output": "do", "dough-execution": "dx",
+  "dough-anchor": "da", "dough-yield": "dy", "dough-citation": "dc",
+  "shipping-format": "sf", "shipping-expectation": "se", "shipping-parser": "sp",
+  "shipping-hash": "sh", "shipping-output": "so", "shipping-execution": "sx",
+  "shipping-anchor": "sa",
+});
+
+function privateDiagnosticSuffix(output) {
+  const lines = String(output).split(/\r?\n/u).map((line) => line.trim().replace(/^#\s?/u, ""));
+  const capacity = lines.filter((line) => line.startsWith("READINESS_PRIVATE_DIAG:capacity:"));
+  const floorPins = lines.filter((line) => line.startsWith("READINESS_PRIVATE_DIAG:floor-pins:"));
+  let suffix = "";
+  if (capacity.length === 1) {
+    const categories = capacity[0].slice("READINESS_PRIVATE_DIAG:capacity:".length).split(",");
+    if (categories.length && categories.every((key) => Object.hasOwn(PRIVATE_CAPACITY_DIAGNOSTICS, key))
+      && new Set(categories).size === categories.length) {
+      const ordered = Object.keys(PRIVATE_CAPACITY_DIAGNOSTICS).filter((key) => categories.includes(key));
+      suffix += `-s4${ordered.map((key) => PRIVATE_CAPACITY_DIAGNOSTICS[key]).join("")}`;
+    }
+  }
+  if (floorPins.length === 1) {
+    const match = /^READINESS_PRIVATE_DIAG:floor-pins:missing=(\d+),hash=(\d+)$/u.exec(floorPins[0]);
+    if (match) {
+      const [, missing, hash] = match;
+      if ([missing, hash].every((value) => Number.isInteger(Number(value)) && Number(value) >= 0 && Number(value) <= 5)) {
+        suffix += `-s5m${missing}h${hash}`;
+      }
+    }
+  }
+  return suffix;
+}
+
 // This host wrapper never prints private diagnostics. Tested code runs only
 // inside the credential-free sandbox. It grants no independent human approval.
 export async function privateQualification(contract, context, {
@@ -79,9 +114,10 @@ export async function privateQualification(contract, context, {
     if (command.exit !== 0 || counts.failed) {
       result.status = "FAIL";
       const failedSuites = privateFailureSuites(command.output, contract);
-      result.reason = failedSuites.length
-        ? `private-workbook-assertions-failed-suite-${failedSuites.join("-suite-")}`
+      const failureReason = failedSuites.length
+        ? `private-workbook-assertions-failed-suite-${failedSuites.join("-suite-")}${privateDiagnosticSuffix(command.output)}`
         : "private-workbook-assertions-failed";
+      result.reason = failureReason.length <= 100 ? failureReason : "private-workbook-assertions-failed";
     } else if (counts.passed !== config.expectedTests) {
       result.reason = "private-required-tests-not-executed"; return result;
     } else { result.status = "PASS"; result.reason = "private-workbooks-passed"; }

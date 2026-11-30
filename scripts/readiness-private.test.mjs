@@ -102,17 +102,27 @@ test("assertions, skips, missing totals, partial execution and raw errors never 
 });
 test("private assertion failures expose allowlisted suite numbers but never titles or private diagnostics", async () => {
   const output = [
-    `not ok 2 - ${contract.publicPrivateCorpusSkips[1]}`,
-    `not ok 6 - ${contract.publicPrivateCorpusSkips[5]} ${canary}`,
+    `not ok 4 - ${contract.publicPrivateCorpusSkips[3]}`,
+    `not ok 5 - ${contract.publicPrivateCorpusSkips[4]} ${canary}`,
+    "# READINESS_PRIVATE_DIAG:capacity:dough-output,shipping-hash",
+    "# READINESS_PRIVATE_DIAG:floor-pins:missing=1,hash=2",
     "# pass 4", "# fail 2", "# skipped 0",
   ].join("\n");
   const result = await privateQualification(policy, context, {
     ...defaults, sandbox: async () => ({ exit: 1, blocked: false, durationMs: 1, output }),
   });
   assert.equal(result.status, "FAIL");
-  assert.equal(result.reason, "private-workbook-assertions-failed-suite-2-suite-6");
-  assert.equal(JSON.stringify(result).includes(contract.publicPrivateCorpusSkips[1]), false);
+  assert.equal(result.reason, "private-workbook-assertions-failed-suite-4-suite-5-s4dosh-s5m1h2");
+  assert.ok(result.reason.length <= 100);
+  assert.equal(JSON.stringify(result).includes(contract.publicPrivateCorpusSkips[3]), false);
   assert.equal(JSON.stringify(result).includes(canary), false);
+
+  const untrustedDiagnostic = output.replace("dough-output,shipping-hash", "dough-output,customer-data");
+  const rejected = await privateQualification(policy, context, {
+    ...defaults, sandbox: async () => ({ exit: 1, blocked: false, durationMs: 1, output: untrustedDiagnostic }),
+  });
+  assert.equal(rejected.reason, "private-workbook-assertions-failed-suite-4-suite-5-s5m1h2");
+  assert.equal(JSON.stringify(rejected).includes("customer-data"), false);
 });
 test("cancellation aborts retrieval and cleans up its scratch directory", async () => {
   let directory;
