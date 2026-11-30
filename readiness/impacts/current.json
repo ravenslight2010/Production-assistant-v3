@@ -1,10 +1,10 @@
 {
   "version": "v3-impact/1",
-  "base": "b61b764708d5968e4bf96c2716de701822e8fb7e",
+  "base": "c42bf3fd35448ab83438cce1ef05f1bb06751675",
   "entries": [
     {
       "capability": "readiness",
-      "sourceDigest": "8bc0068e43b5278e4513f79d0253988a6135087c64f7aebb944d5ed3aa1bbf8f",
+      "sourceDigest": "7219d2835480da9361073501bfbb1263404e544363109cd3ce41a9d81b324a4d",
       "invariants": [
         "fail-closed",
         "coverage-traceability"
@@ -13,7 +13,7 @@
         "scripts/readiness-workflows.test.mjs"
       ],
       "mode": "extended",
-      "explanation": "The default-branch workflow dispatches readiness for the verified merge commit with an explicit repository target, so it works without a checked-out git tree. A regression test requires the exact main ref, repository and merge SHA."
+      "explanation": "Gitleaks excludes only the reviewed SHA-256 checksum assignment in its known SQL source file; all default secret rules remain enabled. A regression test locks the path, variable, digest shape, coverage mapping and absence of broader ignores."
     }
   ]
 }
