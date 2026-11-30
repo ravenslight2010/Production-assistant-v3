@@ -1,9 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import {
+  listPrivateSourceCorpusFiles,
   privateSourceCorpusTestOptions,
   requirePrivateSourceCorpus,
 } from "./private-source-corpus.mjs";
@@ -15,50 +15,47 @@ import {
 } from "./station-workflows.mjs";
 
 const run = { setupSnapshot: { label: "Synthetic run", targetCases: 120 } };
-const floorExampleRun = { setupSnapshot: { label: "Workbook example", targetCases: 55 } };
-
-const floorExampleSources = [
-  {
-    path: "Cheese/Cheese Mix Recipe Specs - Tabbed by Customer - 10.08.26.xlsx",
-    sha256: "b34b4a17ade6cc9045ee77bf60ef9d5771bb780bfc405616415f640e0220a533",
-  },
-  {
-    path: "Specs/Aldo_s Pizza Specs - 09.xlsx",
-    sha256: "a0242d75065add71dd2739dc5c7e0fa565f865e3d710e01dc7053f9f7614c06e",
-  },
-  {
-    path: "Dough/Aldo_s Dough Mixing Procedure - 09.xlsx",
-    sha256: "f6d80526acda8ea185c067fc8a2ea229cfc43d3346c61423f7ba3301930d7900",
-  },
-  {
-    path: "Sauce/Aldo Pizza Sauce 02.xlsx",
-    sha256: "e42ab181171c5abdbbbe17b28fdca2d2053ae22356c1cf65f0f19feb4c1d1f74",
-  },
-  {
-    path: "extra/Shipping and Palletizing Guide 10.12.26.xlsx",
-    sha256: "010ea154641cb60964a77ea1c2dccaa1e4bb38e91d83f9b6204e9019044ab801",
-  },
-];
+const floorExampleRun = { setupSnapshot: { label: "Synthetic floor example", targetCases: 55 } };
 
 // The archived schedule supporting the 55-case example is absent from the current
 // corpus. Its historical citation remains documented; no current production row
 // is substituted into that example.
-test("pins current non-schedule workbook versions used by the floor examples", privateSourceCorpusTestOptions(), () => {
+test("connects current protected dough capacity to station planning", privateSourceCorpusTestOptions(), () => {
   const corpusRoot = requirePrivateSourceCorpus();
-  let missing = 0;
-  let hashMismatch = 0;
-  for (const source of floorExampleSources) {
-    try {
-      const workbook = readFileSync(path.join(corpusRoot, source.path));
-      const sha256 = createHash("sha256").update(workbook).digest("hex");
-      if (sha256 !== source.sha256) hashMismatch += 1;
-    } catch {
-      missing += 1;
-    }
+  const expectationsPath = path.resolve(process.env.V3_PRIVATE_SOURCE_EXPECTATIONS
+    || path.join(path.dirname(path.dirname(corpusRoot)), "parser-expectations.json"));
+  const expectations = JSON.parse(readFileSync(expectationsPath, "utf8"));
+  const currentDoughPaths = new Set(listPrivateSourceCorpusFiles(corpusRoot)
+    .filter((file) => file.family === "dough")
+    .map((file) => file.relativePath));
+  const currentDoughRows = Object.entries(expectations.capacity ?? {})
+    .filter(([relativePath, expected]) => currentDoughPaths.has(relativePath)
+      && expected.parser === "dough-procedure")
+    .flatMap(([, expected]) => expected.result?.rows ?? []);
+  const pizzasPerCase = 12;
+  const currentDoughRow = currentDoughRows.find((row) => Number.isFinite(row.doughballYield)
+    && row.doughballYield > 0 && row.doughballYield <= 1_000_000
+    && Math.round((row.doughballYield / pizzasPerCase) * 10_000) > 0);
+  if (!currentDoughRow) {
+    console.log("READINESS_PRIVATE_DIAG:floor-flow:no-current-yield");
+    assert.fail("Current protected dough expectations do not provide a usable station yield.");
   }
-  if (missing || hashMismatch) {
-    console.log(`READINESS_PRIVATE_DIAG:floor-pins:missing=${missing},hash=${hashMismatch}`);
-    assert.fail("Private floor-example pins need review; see bounded aggregate counts");
+
+  const targetCases = floorExampleRun.setupSnapshot.targetCases;
+  const casesPerBatch = Math.round((currentDoughRow.doughballYield / pizzasPerCase) * 10_000) / 10_000;
+  const expectedBatches = Math.ceil(targetCases / casesPerBatch);
+  const metrics = calculateStationMetrics({
+    stationKey: "dough",
+    run: {
+      ...floorExampleRun,
+      doughCapacity: { status: "available", doughballYield: currentDoughRow.doughballYield, pizzasPerCase },
+    },
+    state: { progress: { casesProduced: 0, batchesMade: 0 } },
+  });
+  if (metrics.casesPerBatch !== casesPerBatch || metrics.batchesNeeded !== expectedBatches
+    || metrics.batchesRemaining !== expectedBatches) {
+    console.log("READINESS_PRIVATE_DIAG:floor-flow:station-metrics");
+    assert.fail("Current protected dough capacity did not flow into station planning.");
   }
 });
 
