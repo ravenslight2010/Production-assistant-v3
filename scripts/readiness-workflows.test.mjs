@@ -131,6 +131,7 @@ test("all public matrix members execute independently and retain exact-attempt e
 
 test("Gitleaks exception is limited to the reviewed SQL checksum line", () => {
   const config = readFileSync(new URL("../.gitleaks.toml", import.meta.url), "utf8");
+  const coverage = JSON.parse(readFileSync(new URL("../readiness/coverage.json", import.meta.url), "utf8"));
   assert.match(config, /\[extend\]\s*\nuseDefault = true/u);
   assert.match(config, /\[\[rules\]\]\s*\nid = "generic-api-key"/u);
   assert.match(config, /condition = "AND"/u);
@@ -138,6 +139,7 @@ test("Gitleaks exception is limited to the reviewed SQL checksum line", () => {
   assert.ok(config.includes(String.raw`RUNTIME_ACCESS_SHA256\s*=\s*"[0-9a-f]{64}"`));
   assert.ok(config.includes(String.raw`^db/development-activation\.mjs$`));
   assert.doesNotMatch(config, /commits\s*=|gitleaks:allow/u);
+  assert.ok(coverage.capabilities.find((capability) => capability.id === "readiness")?.sources.includes(".gitleaks.toml"));
 });
 
 test("existing stable test name remains and CodeQL upload identity is forwarded", () => {
