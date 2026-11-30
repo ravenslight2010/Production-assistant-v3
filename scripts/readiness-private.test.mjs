@@ -105,14 +105,14 @@ test("private assertion failures expose allowlisted suite numbers but never titl
     `not ok 4 - ${contract.publicPrivateCorpusSkips[3]}`,
     `not ok 5 - ${contract.publicPrivateCorpusSkips[4]} ${canary}`,
     "# READINESS_PRIVATE_DIAG:capacity:dough-output,shipping-hash",
-    "# READINESS_PRIVATE_DIAG:floor-pins:missing=1,hash=2",
+    "# READINESS_PRIVATE_DIAG:floor-flow:station-metrics",
     "# pass 4", "# fail 2", "# skipped 0",
   ].join("\n");
   const result = await privateQualification(policy, context, {
     ...defaults, sandbox: async () => ({ exit: 1, blocked: false, durationMs: 1, output }),
   });
   assert.equal(result.status, "FAIL");
-  assert.equal(result.reason, "private-workbook-assertions-failed-suite-4-suite-5-s4dosh-s5m1h2");
+  assert.equal(result.reason, "private-workbook-assertions-failed-suite-4-suite-5-s4dosh-s5fm");
   assert.ok(result.reason.length <= 100);
   assert.equal(JSON.stringify(result).includes(contract.publicPrivateCorpusSkips[3]), false);
   assert.equal(JSON.stringify(result).includes(canary), false);
@@ -121,8 +121,21 @@ test("private assertion failures expose allowlisted suite numbers but never titl
   const rejected = await privateQualification(policy, context, {
     ...defaults, sandbox: async () => ({ exit: 1, blocked: false, durationMs: 1, output: untrustedDiagnostic }),
   });
-  assert.equal(rejected.reason, "private-workbook-assertions-failed-suite-4-suite-5-s5m1h2");
+  assert.equal(rejected.reason, "private-workbook-assertions-failed-suite-4-suite-5-s5fm");
   assert.equal(JSON.stringify(rejected).includes("customer-data"), false);
+
+  const untrustedFloor = output.replace("floor-flow:station-metrics", "floor-flow:station-metrics,customer-data");
+  const floorRejected = await privateQualification(policy, context, {
+    ...defaults, sandbox: async () => ({ exit: 1, blocked: false, durationMs: 1, output: untrustedFloor }),
+  });
+  assert.equal(floorRejected.reason, "private-workbook-assertions-failed-suite-4-suite-5-s4dosh");
+  assert.equal(JSON.stringify(floorRejected).includes("customer-data"), false);
+
+  const noCurrentYield = output.replace("floor-flow:station-metrics", "floor-flow:no-current-yield");
+  const noYieldResult = await privateQualification(policy, context, {
+    ...defaults, sandbox: async () => ({ exit: 1, blocked: false, durationMs: 1, output: noCurrentYield }),
+  });
+  assert.equal(noYieldResult.reason, "private-workbook-assertions-failed-suite-4-suite-5-s4dosh-s5fn");
 });
 test("cancellation aborts retrieval and cleans up its scratch directory", async () => {
   let directory;

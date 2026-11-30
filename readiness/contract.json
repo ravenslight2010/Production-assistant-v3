@@ -1,5 +1,5 @@
 {
-  "version": "v3-readiness/4",
+  "version": "v3-readiness/5",
   "publicPrReview": "automated",
   "publicMainReview": "automated",
   "evidenceVersion": "v3-readiness-evidence/1",
@@ -22,7 +22,7 @@
     "matches external private parser expectations and pinned workbook relationships",
     "matches the deterministic combined projection for every canonical private source import",
     "matches exact private expectations for every dough procedure and shipping guide",
-    "pins current non-schedule workbook versions used by the floor examples",
+    "connects current protected dough capacity to station planning",
     "matches exact private expectations for every schedule workbook"
   ],
   "nonChromiumVisualSkips": [

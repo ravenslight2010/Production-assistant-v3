@@ -1,22 +1,10 @@
 {
   "version": "v3-impact/1",
-  "base": "603ab00e7b0b832937bfb25cbad78b76bfc572d4",
+  "base": "b1eece3fee7d796154acfdc9c35d4afe85435975",
   "entries": [
     {
-      "capability": "client",
-      "sourceDigest": "f84d2869b65ac7d485d0917b45ed8be864bddb4e154dbfa98d338b62bbfe99dd",
-      "invariants": [
-        "accessible-keyboard"
-      ],
-      "tests": [
-        "e2e/schedule.browser.test.mjs"
-      ],
-      "mode": "existing-coverage",
-      "explanation": "The dark destructive-text color now clears WCAG contrast on schedule cards; the existing schedule browser journey runs the contrast check."
-    },
-    {
       "capability": "readiness",
-      "sourceDigest": "78860dfd327cdd4b3bd70e9b8948c10c7142a509e37455489852fa9c3c2475a8",
+      "sourceDigest": "a4c212451d8c17d70b3ab41148205a5c82fc8b2e1241df69d9b091d6c8154953",
       "invariants": [
         "exact-revision",
         "fail-closed",
@@ -31,7 +19,7 @@
         "scripts/readiness-workflows.test.mjs"
       ],
       "mode": "extended",
-      "explanation": "Private importer failures now report only allowlisted category codes and bounded missing/hash counts, and stylesheet changes enter the client coverage map. Regression checks reject injected diagnostic keys and ensure CSS edits require declared coverage."
+      "explanation": "The floor-flow test now feeds the current protected dough expectation into station planning; stale workbook pins and one outdated fixed yield are removed while parser and manifest checks remain exact."
     }
   ]
 }

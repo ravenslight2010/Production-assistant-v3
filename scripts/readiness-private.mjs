@@ -39,11 +39,15 @@ const PRIVATE_CAPACITY_DIAGNOSTICS = Object.freeze({
   "shipping-hash": "sh", "shipping-output": "so", "shipping-execution": "sx",
   "shipping-anchor": "sa",
 });
+const PRIVATE_FLOOR_FLOW_DIAGNOSTICS = Object.freeze({
+  "no-current-yield": "n",
+  "station-metrics": "m",
+});
 
 function privateDiagnosticSuffix(output) {
   const lines = String(output).split(/\r?\n/u).map((line) => line.trim().replace(/^#\s?/u, ""));
   const capacity = lines.filter((line) => line.startsWith("READINESS_PRIVATE_DIAG:capacity:"));
-  const floorPins = lines.filter((line) => line.startsWith("READINESS_PRIVATE_DIAG:floor-pins:"));
+  const floorFlow = lines.filter((line) => line.startsWith("READINESS_PRIVATE_DIAG:floor-flow:"));
   let suffix = "";
   if (capacity.length === 1) {
     const categories = capacity[0].slice("READINESS_PRIVATE_DIAG:capacity:".length).split(",");
@@ -53,13 +57,12 @@ function privateDiagnosticSuffix(output) {
       suffix += `-s4${ordered.map((key) => PRIVATE_CAPACITY_DIAGNOSTICS[key]).join("")}`;
     }
   }
-  if (floorPins.length === 1) {
-    const match = /^READINESS_PRIVATE_DIAG:floor-pins:missing=(\d+),hash=(\d+)$/u.exec(floorPins[0]);
-    if (match) {
-      const [, missing, hash] = match;
-      if ([missing, hash].every((value) => Number.isInteger(Number(value)) && Number(value) >= 0 && Number(value) <= 5)) {
-        suffix += `-s5m${missing}h${hash}`;
-      }
+  if (floorFlow.length === 1) {
+    const categories = floorFlow[0].slice("READINESS_PRIVATE_DIAG:floor-flow:".length).split(",");
+    if (categories.length && categories.every((key) => Object.hasOwn(PRIVATE_FLOOR_FLOW_DIAGNOSTICS, key))
+      && new Set(categories).size === categories.length) {
+      const ordered = Object.keys(PRIVATE_FLOOR_FLOW_DIAGNOSTICS).filter((key) => categories.includes(key));
+      suffix += `-s5f${ordered.map((key) => PRIVATE_FLOOR_FLOW_DIAGNOSTICS[key]).join("")}`;
     }
   }
   return suffix;
