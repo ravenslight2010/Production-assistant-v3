@@ -4,7 +4,7 @@
   "entries": [
     {
       "capability": "readiness",
-      "sourceDigest": "3217807bd7e13555a16f20a2a0c28f9dcb7136ba5db4de752133cc8dbbe84d5e",
+      "sourceDigest": "8d5f1d1320cee193600daa2f3319d1d0c928930e2a1f8facd42439fb0bd6be7b",
       "invariants": [
         "fail-closed",
         "coverage-traceability"
@@ -13,7 +13,7 @@
         "scripts/readiness-workflows.test.mjs"
       ],
       "mode": "extended",
-      "explanation": "The required WebKit behavior lane now uses Ubuntu to avoid macOS runner-assignment failures. It remains evidence-gated, and the regression assertion preserves the separate macOS Safari iPhone/iPad pull-request workflow."
+      "explanation": "The required WebKit behavior lane now uses Ubuntu to avoid macOS runner-assignment failures, while the separate macOS Safari iPhone/iPad workflow remains covered. The auto-merge regression test proves skipped optional checks do not mask failures and malformed, empty, failed, cancelled, or pending check evidence still blocks merging."
     }
   ]
 }
