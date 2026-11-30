@@ -16,6 +16,11 @@ Use this skill when an agent is working on an importer in Production Assistant
 V3, transferring a V1 workbook behavior, or investigating missing, skipped,
 duplicated, mislinked, or incorrectly applied imported data.
 
+For source-pinned cross-version status and quality criteria, also read
+[the importer quality matrix](../memory/importer-quality-matrix.md). Treat its
+V1/V2 findings as comparison evidence only; approved V3 decisions and current
+V3 code remain authoritative.
+
 ## Start with the right authority
 
 1. Read the local references
