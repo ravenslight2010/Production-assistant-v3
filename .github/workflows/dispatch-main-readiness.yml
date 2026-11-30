@@ -45,4 +45,4 @@ jobs:
             exit 1
           fi
           echo "Dispatching full main readiness for merge commit $merge_sha..."
-          gh workflow run readiness.yml --ref main -f revision="$merge_sha"
+          gh workflow run readiness.yml --repo "$GITHUB_REPOSITORY" --ref main -f revision="$merge_sha"

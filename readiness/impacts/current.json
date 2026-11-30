@@ -1,20 +1,19 @@
 {
   "version": "v3-impact/1",
-  "base": "3c2a7d8d08c7295674e1e9e93b01d388793965fa",
+  "base": "b61b764708d5968e4bf96c2716de701822e8fb7e",
   "entries": [
     {
       "capability": "readiness",
-      "sourceDigest": "0e825b4b1f89601ae5babab890926d1e89412b422b096ee817afe0f7456cda44",
+      "sourceDigest": "8bc0068e43b5278e4513f79d0253988a6135087c64f7aebb944d5ed3aa1bbf8f",
       "invariants": [
         "fail-closed",
         "coverage-traceability"
       ],
       "tests": [
-        "scripts/readiness-workflows.test.mjs",
-        "scripts/summarize-browser-ci.test.mjs"
+        "scripts/readiness-workflows.test.mjs"
       ],
       "mode": "extended",
-      "explanation": "A default-branch workflow resolves successful auto-merges from their exact head SHA and dispatches readiness for the verified main merge commit. WebKit viewport emulation now runs on Ubuntu to avoid macOS runner-assignment cancellations; regression tests preserve the browser gate and timing labels."
+      "explanation": "The default-branch workflow dispatches readiness for the verified merge commit with an explicit repository target, so it works without a checked-out git tree. A regression test requires the exact main ref, repository and merge SHA."
     }
   ]
 }
