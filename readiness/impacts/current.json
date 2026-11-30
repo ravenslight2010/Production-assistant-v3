@@ -1,5 +1,14 @@
 {
   "version": "v3-impact/1",
-  "base": "e1710c380b78635d67b17a81911b2356828bf13b",
-  "entries": []
+  "base": "11d9f118b9e6b2a758b0618687c4e03ca01fa724",
+  "entries": [
+    {
+      "capability": "readiness",
+      "sourceDigest": "a589849e32fe63f9596c4fd02e16094396c8abe4259808472780ff6c1133704f",
+      "invariants": ["fail-closed", "coverage-traceability"],
+      "tests": ["scripts/browser-failure-evidence.test.mjs"],
+      "mode": "extended",
+      "explanation": "The Safari WebKit runner is now serialized without weakening its assertions, and this test verifies the engine-specific command and preserved failure artifacts."
+    }
+  ]
 }
