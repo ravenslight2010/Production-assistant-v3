@@ -9,6 +9,7 @@ import { retrievePrivateFixtures, validFixturePath } from "./readiness-private-i
 import { isolationSelfTest, runSandbox, sandboxArguments } from "./readiness-private-sandbox.mjs";
 
 const contract = JSON.parse(readFileSync(new URL("../readiness/contract.json", import.meta.url)));
+const unconfigured = { ...contract, privateWorkbooks: { ...contract.privateWorkbooks, expectationsDigest: null } };
 const policy = { ...contract, privateWorkbooks: { ...contract.privateWorkbooks, expectationsDigest: "e".repeat(64) } };
 const context = { repository: contract.repository, commit: "a".repeat(40), tree: "b".repeat(40), lock: "c".repeat(64),
   run: "1", attempt: "1", event: "push", head: null, merge: null };
@@ -40,7 +41,7 @@ test("hosted workbook tests cannot run from PRs, non-main refs, other repositori
 test("missing reviewed expectations, credential or isolation fail closed without private retrieval", async () => {
   for (const [current, options, reason] of [
     [policy, { ...defaults, env: { ...env, READINESS_PRIVATE_PREPARED: "false" } }, "private-preparation-failed"],
-    [contract, defaults, "private-approved-inputs-not-configured"],
+    [unconfigured, defaults, "private-approved-inputs-not-configured"],
     [policy, { ...defaults, env: { ...env, READINESS_CORPUS_TOKEN: "" } }, "private-corpus-authorization-missing"],
     [policy, { ...defaults, isolate: async () => false }, "private-isolation-unavailable"],
   ]) {
@@ -113,7 +114,7 @@ test("cancellation aborts retrieval and cleans up its scratch directory", async 
   assert.equal(existsSync(directory), false);
   assert.equal(JSON.stringify(result).includes(canary), false);
 });
-test("fixture retrieval requires private visibility, pinned commit, complete safe tree and expected hashes", async () => {
+test("fixture retrieval pins inputs, keeps metadata bounded and accepts large expectation blobs", async () => {
   const bytes = { "manifest.json": Buffer.from("synthetic-manifest"),
     "parser-expectations.json": Buffer.from("synthetic-reviewed-expectations"),
     "corpus/example.xlsx": Buffer.from("synthetic-workbook") };
@@ -124,7 +125,7 @@ test("fixture retrieval requires private visibility, pinned commit, complete saf
     manifestDigest: createHash("sha256").update(bytes["manifest.json"]).digest("hex"),
     expectationsDigest: createHash("sha256").update(bytes["parser-expectations.json"]).digest("hex") };
   const root = mkdtempSync(path.join(tmpdir(), "v3-retrieval-test-"));
-  const fetcher = (changes = {}) => async (url, options) => {
+  const fetcher = (changes = {}, sourceBytes = bytes) => async (url, options) => {
     assert.equal(options.redirect, "error");
     assert.equal(options.headers.Authorization, "Bearer synthetic");
     let data;
@@ -133,7 +134,7 @@ test("fixture retrieval requires private visibility, pinned commit, complete saf
     else if (url.includes("/trees/")) data = { truncated: false, sha: "f".repeat(40), tree, ...changes.tree };
     else {
       const file = tree.find((entry) => url.endsWith(entry.sha));
-      const buffer = bytes[file.path];
+      const buffer = sourceBytes[file.path];
       data = { encoding: "base64", content: buffer.toString("base64"), size: buffer.length };
     }
     return { ok: true, text: async () => JSON.stringify(data) };
@@ -141,6 +142,17 @@ test("fixture retrieval requires private visibility, pinned commit, complete saf
   try {
     await retrievePrivateFixtures(config, path.join(root, "valid"), { token: "synthetic", fetchImpl: fetcher() });
     assert.deepEqual(readFileSync(path.join(root, "valid/corpus/example.xlsx")), bytes["corpus/example.xlsx"]);
+    const largeExpectations = Buffer.alloc(6_200_000, 0x61);
+    const largeBytes = { ...bytes, "parser-expectations.json": largeExpectations };
+    const largeConfig = { ...config,
+      expectationsDigest: createHash("sha256").update(largeExpectations).digest("hex") };
+    await retrievePrivateFixtures(largeConfig, path.join(root, "large-expectations"), {
+      token: "synthetic", fetchImpl: fetcher({}, largeBytes),
+    });
+    assert.deepEqual(readFileSync(path.join(root, "large-expectations/parser-expectations.json")), largeExpectations);
+    await assert.rejects(retrievePrivateFixtures(config, path.join(root, "oversized-metadata"), {
+      token: "synthetic", fetchImpl: async () => ({ ok: true, text: async () => "x".repeat(8_000_001) }),
+    }), /private-inputs-oversized/u);
     for (const changes of [
       { repository: { private: false } }, { repository: { full_name: "other/repo" } },
       { commit: { sha: "a".repeat(40) } }, { tree: { truncated: true } },

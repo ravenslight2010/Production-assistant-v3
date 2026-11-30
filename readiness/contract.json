@@ -11,9 +11,9 @@
   "privateWorkbooks": {
     "mode": "github-hosted",
     "repository": "ravenslight2010/Production-assistant-v3-test-data",
-    "revision": "372c65a60f52d5f8ffbdf314a20a0172c766dd60",
-    "manifestDigest": "6079f7f94099d26e69bd013e7ba8dd92db23d3f078cd820d57cd1f83ba2ae0d8",
-    "expectationsDigest": null,
+    "revision": "4e19afc477ebdc5d9c9753f51d74b059f975634e",
+    "manifestDigest": "2f5f8faeae958f3c5c3b6b561a08e86982dc1a30ce4fef4d85dda24c1d4c8ab0",
+    "expectationsDigest": "05918720a2412a3deeb684dce0c6c9dfbffe72ad9981ad131fabc6f297971107",
     "expectedTests": 6
   },
   "operationalApproval": "Not granted by this pipeline",
