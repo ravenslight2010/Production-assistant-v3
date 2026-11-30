@@ -95,6 +95,12 @@ test("V3 React shell updates an old worker and preserves offline reads and unrel
       && keys.includes("production-assistant-v3-shell-v1")
       && !keys.includes("production-assistant-v3-shell-v0");
   });
+  // Readiness includes the cached body, not only activation and cache names.
+  await page.waitForFunction(async () => {
+    const cache = await caches.open("production-assistant-v3-shell-v1");
+    const shell = await cache.match("/");
+    return Boolean(shell && (await shell.text()).includes("<title>Production Assistant</title>"));
+  });
   // Activation claims the existing page without reloading or destroying its DOM.
   await page.getByRole("heading", { name: "Staff sign in" }).waitFor();
   assert.equal(await page.locator('meta[name="v3-test-shell"]').getAttribute("content"), "old");
