@@ -12,33 +12,36 @@ permissions:
 
 jobs:
   dispatch:
-    if: >-
-      ${{
-        github.event.workflow_run.conclusion == 'success' &&
-        github.event.workflow_run.pull_requests[0].base.ref == 'main'
-      }}
+    if: ${{ github.event.workflow_run.conclusion == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - name: Dispatch readiness for the exact merged commit
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          PR_NUMBER: ${{ github.event.workflow_run.pull_requests[0].number }}
+          UPSTREAM_SHA: ${{ github.event.workflow_run.head_sha }}
         run: |
-          [[ "$PR_NUMBER" =~ ^[0-9]+$ ]] || {
-            echo "The completed auto-merge run did not identify its pull request."
+          [[ "$UPSTREAM_SHA" =~ ^[a-f0-9]{40}$ ]] || {
+            echo "The completed auto-merge run did not identify a valid head commit."
             exit 1
           }
-          pr_json="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER")"
-          merge_sha="$(printf '%s' "$pr_json" | node --input-type=module -e '
+          prs_json="$(gh api "repos/$GITHUB_REPOSITORY/commits/$UPSTREAM_SHA/pulls?per_page=100")"
+          merge_sha="$(printf '%s' "$prs_json" | node --input-type=module -e '
             let body = "";
             for await (const chunk of process.stdin) body += chunk;
-            const pr = JSON.parse(body);
-            if (!pr.merged_at || !/^[a-f0-9]{40}$/.test(pr.merge_commit_sha ?? "")) process.exit(1);
-            process.stdout.write(pr.merge_commit_sha);
+            const prs = JSON.parse(body);
+            if (!Array.isArray(prs)) process.exit(1);
+            const mergedMainPRs = prs.filter((pr) =>
+              pr.base?.ref === "main" &&
+              pr.head?.sha === process.env.UPSTREAM_SHA &&
+              pr.merged_at &&
+              /^[a-f0-9]{40}$/.test(pr.merge_commit_sha ?? "")
+            );
+            if (mergedMainPRs.length !== 1) process.exit(1);
+            process.stdout.write(mergedMainPRs[0].merge_commit_sha);
           ')"
           if [[ ! "$merge_sha" =~ ^[a-f0-9]{40}$ ]]; then
-            echo "The pull request is not merged or its merge commit could not be verified."
+            echo "No unique merged main PR matched the completed workflow's exact head commit."
             exit 1
           fi
           echo "Dispatching full main readiness for merge commit $merge_sha..."
