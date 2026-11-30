@@ -75,6 +75,10 @@ BROWSER=firefox BROWSER_ENGINE=firefox pnpm test:browser
 ```
 
 See [Run browser tests](skills/run-browser-tests.md) before changing a harness.
+On a resource-limited host, diagnose browser timeouts by rerunning the first
+failed test alone or, keeping the same `BROWSER` and `BROWSER_ENGINE` values,
+serializing files with
+`node --test --test-concurrency=1 e2e/*.test.mjs` before changing assertions.
 
 ## Hard invariants — breaking these is a bug, not a style issue
 
@@ -135,9 +139,13 @@ is required. Green public checks alone are not full readiness.
 
 `Test` preserves the stable public check through reusable readiness lanes.
 Full main readiness adds exact-analysis security findings and protected private
-qualification. Native hosted Windows and macOS WebKit are explicitly labeled;
-legacy manual Windows workflows use hosted images, not specific Windows 10/11
-machines. Separate PR workflows retain mobile/PWA smoke coverage.
+qualification. The full WebKit behavior matrix uses GitHub-hosted Ubuntu so it
+does not depend on macOS runner availability. The separate Safari iOS
+pull-request workflow retains WebKit iPhone/iPad coverage on `macos-latest`.
+The readiness matrix includes an automatic hosted Windows lane; the manual
+Windows 10/11 workflows also use GitHub-hosted `windows-latest` and do not
+require self-hosted runners. Separate PR workflows retain mobile/PWA smoke
+coverage.
 `Browser stability` runs weekly or manually on Ubuntu WebKit and Windows
 Chromium without blocking ordinary pull requests. `Staging smoke` is manual-only,
 requires the `staging` environment and an explicit isolated HTTPS root URL,
