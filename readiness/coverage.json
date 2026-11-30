@@ -70,7 +70,7 @@
     {"id":"database","owner":"database-maintainer","sources":["db/**"],"groups":["db","server"],"invariants":["fresh-and-repeat","execute-only-role","supported-upgrade","atomic-commands"],"lanes":["database"],"state":"covered"},
     {"id":"client","owner":"client-maintainer","sources":["client/**","e2e/**"],"groups":["e2e","web"],"invariants":["explicit-save","accessible-keyboard","offline-read-only","reconnect","responsive-layout"],"lanes":["chromium","firefox","webkit","windows"],"state":"covered"},
     {"id":"web-logic","owner":"client-maintainer","sources":["web/**"],"groups":["web","e2e"],"invariants":["write-gating","polling-cadence","service-worker-lifecycle"],"lanes":["public","chromium"],"state":"covered"},
-    {"id":"readiness","owner":"release-maintainer","sources":["scripts/**","readiness/**",".github/**","package.json","pnpm-lock.yaml",".npmrc",".nvmrc",".gitignore"],"groups":["scripts"],"invariants":["exact-revision","fail-closed","no-private-leak","coverage-traceability"],"lanes":["contract","coverage","static-security"],"state":"partial"},
+    {"id":"readiness","owner":"release-maintainer","sources":["scripts/**","readiness/**",".github/**","package.json","pnpm-lock.yaml",".npmrc",".nvmrc",".gitignore",".gitleaks.toml"],"groups":["scripts"],"invariants":["exact-revision","fail-closed","no-private-leak","coverage-traceability"],"lanes":["contract","coverage","static-security"],"state":"partial"},
     {"id":"agent-tooling","owner":"agent-maintainer","sources":["agents/scripts/**"],"groups":["agents/scripts"],"invariants":["valid-links","no-credentials","safe-smoke-protocol"],"lanes":["contract","public"],"state":"covered"}
   ]
 }
