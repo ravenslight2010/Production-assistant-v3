@@ -1,4 +1,4 @@
-name: Safari iOS
+name: WebKit mobile viewports
 
 on:
   pull_request:
@@ -6,8 +6,8 @@ on:
 
 jobs:
   test:
-    name: WebKit iPhone and iPad viewports
-    runs-on: macos-latest
+    name: WebKit phone and tablet viewports
+    runs-on: ubuntu-latest
     timeout-minutes: 25
     permissions:
       actions: read
@@ -28,34 +28,34 @@ jobs:
         run: pnpm exec playwright install --with-deps webkit
       - name: Build
         run: pnpm build
-      - name: Safari viewport tests
+      - name: WebKit mobile viewport tests
         id: browser
         run: node scripts/run-browser-ci.mjs webkit
-      - name: Upload Safari iOS WebKit failure evidence
+      - name: Upload WebKit mobile failure evidence
         id: upload-evidence
         if: ${{ !cancelled() && steps.browser.outcome == 'failure' }}
         uses: actions/upload-artifact@v7
         with:
-          name: browser-failure-safari-ios-webkit-${{ github.run_id }}-${{ github.run_attempt }}
+          name: browser-failure-webkit-mobile-${{ github.run_id }}-${{ github.run_attempt }}
           path: test-results/browser-failure/webkit/
           if-no-files-found: warn
           retention-days: 30
-      - name: Link Safari iOS failure evidence
+      - name: Link WebKit mobile failure evidence
         if: ${{ !cancelled() && steps.browser.outcome == 'failure' && steps.upload-evidence.outputs.artifact-url != '' }}
         env:
           ARTIFACT_URL: ${{ steps.upload-evidence.outputs.artifact-url }}
-        run: printf '[Download Safari iOS failure evidence](%s)\n' "$ARTIFACT_URL" >> "$GITHUB_STEP_SUMMARY"
+        run: printf '[Download WebKit mobile failure evidence](%s)\n' "$ARTIFACT_URL" >> "$GITHUB_STEP_SUMMARY"
       - name: Report first failed Safari iOS test
         if: ${{ always() && steps.browser.outputs.first_failed_test != '' }}
         env:
           FIRST_FAILED_TEST: ${{ steps.browser.outputs.first_failed_test }}
         run: |
           {
-            echo "### First failed Safari iOS browser test"
+            echo "### First failed WebKit mobile viewport test"
             echo
             printf -- '- %s\n' "$FIRST_FAILED_TEST"
           } >> "$GITHUB_STEP_SUMMARY"
-      - name: Record Safari iOS timing
+      - name: Record WebKit mobile timing
         if: always()
         env:
           WEBKIT_RESULT: ${{ steps.browser.outputs.result || steps.browser.outcome || 'not-run' }}
@@ -73,7 +73,7 @@ jobs:
           GITHUB_REF: ${{ github.ref }}
           TIMING_ENGINE: webkit
           TIMING_WORKFLOW_FILE: safari-ios.yml
-          TIMING_ARTIFACT_PREFIX: mobile-safari-ios-timing
+          TIMING_ARTIFACT_PREFIX: webkit-mobile-timing
         run: |
           job_seconds=$(( $(date +%s) - STARTED_AT ))
           result=$WEBKIT_RESULT
@@ -84,11 +84,11 @@ jobs:
           export WEBKIT_RESULT="$result"
           export WEBKIT_JOB_SECONDS="$job_seconds"
           node scripts/summarize-browser-ci.mjs
-      - name: Retain main-branch Safari iOS timing record
+      - name: Retain main-branch WebKit mobile timing record
         if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
         uses: actions/upload-artifact@v7
         with:
-          name: mobile-safari-ios-timing-${{ github.run_id }}-${{ github.run_attempt }}
+          name: webkit-mobile-timing-${{ github.run_id }}-${{ github.run_attempt }}
           path: .browser-ci-timing/timing.json
           if-no-files-found: error
           retention-days: 90

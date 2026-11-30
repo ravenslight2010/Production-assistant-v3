@@ -147,7 +147,9 @@ export function renderMobileBrowserSummary(
   const prefix = engine.toUpperCase();
   const label =
     engine === "webkit"
-      ? "Safari iOS (WebKit)"
+      ? env.TIMING_WORKFLOW_FILE === "safari-ios.yml"
+        ? "WebKit mobile viewport"
+        : "WebKit"
       : engine === "chromium"
         ? "Android Chrome (Chromium)"
         : "Firefox";

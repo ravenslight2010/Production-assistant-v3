@@ -1,19 +1,20 @@
 {
   "version": "v3-impact/1",
-  "base": "d87a9b784fd7e9246e1db474effc8a2c25975be8",
+  "base": "3c2a7d8d08c7295674e1e9e93b01d388793965fa",
   "entries": [
     {
       "capability": "readiness",
-      "sourceDigest": "58fb86cde0ea803e557f2242c09aa4bd00323c9f65a58555bd9af212176f8913",
+      "sourceDigest": "0e825b4b1f89601ae5babab890926d1e89412b422b096ee817afe0f7456cda44",
       "invariants": [
         "fail-closed",
         "coverage-traceability"
       ],
       "tests": [
-        "scripts/readiness-workflows.test.mjs"
+        "scripts/readiness-workflows.test.mjs",
+        "scripts/summarize-browser-ci.test.mjs"
       ],
       "mode": "extended",
-      "explanation": "A default-branch workflow now listens for successful auto-merge runs, verifies the associated PR is merged, and dispatches full main readiness for its exact merge SHA. Regression assertions require the main-only workflow_dispatch path and reject a broader pull_request_target trigger."
+      "explanation": "A default-branch workflow resolves successful auto-merges from their exact head SHA and dispatches readiness for the verified main merge commit. WebKit viewport emulation now runs on Ubuntu to avoid macOS runner-assignment cancellations; regression tests preserve the browser gate and timing labels."
     }
   ]
 }
