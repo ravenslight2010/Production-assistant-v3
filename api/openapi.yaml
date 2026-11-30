@@ -4033,6 +4033,183 @@ paths:
           $ref: "#/components/responses/Error"
         "502":
           $ref: "#/components/responses/Error"
+  /api/v3/qc/planning:
+    get:
+      operationId: getQcPlanning
+      summary: Read upcoming QC sources and saved label/date-code lists
+      parameters:
+        - in: query
+          name: productionDate
+          required: true
+          schema:
+            type: string
+            format: date
+      responses:
+        "200":
+          description: Canonical schedule sources, aggregate committed imports, and planning lists
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/QcPlanning"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "405":
+          $ref: "#/components/responses/Error"
+        "500":
+          $ref: "#/components/responses/Error"
+        "502":
+          $ref: "#/components/responses/Error"
+    post:
+      operationId: saveQcPlanningList
+      summary: Add, remove, reorder, and annotate upcoming QC items
+      description: QC manager only. Source labels and counts are server-derived; saving never changes schedules or imports.
+      security:
+        - v3Session: []
+          v3CsrfCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/QcPlanningListSaveRequest"
+      responses:
+        "200":
+          description: List update or exact retry accepted
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/QcPlanningMutationAccepted"
+        "201":
+          description: New planning list accepted
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/QcPlanningMutationAccepted"
+        "409":
+          description: Canonical current list for stale-revision review or request-ID conflict
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/QcPlanningMutationResult"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "405":
+          $ref: "#/components/responses/Error"
+        "413":
+          $ref: "#/components/responses/Error"
+        "415":
+          $ref: "#/components/responses/Error"
+        "500":
+          $ref: "#/components/responses/Error"
+        "502":
+          $ref: "#/components/responses/Error"
+  /api/v3/qc/planning/review:
+    get:
+      operationId: listQcPlanningReview
+      summary: Filter current planning review state while retaining item history
+      parameters:
+        - in: query
+          name: productionDate
+          required: true
+          schema:
+            type: string
+            format: date
+        - in: query
+          name: kind
+          schema:
+            $ref: "#/components/schemas/QcReferenceKind"
+        - in: query
+          name: state
+          schema:
+            $ref: "#/components/schemas/QcPlanningReviewState"
+        - in: query
+          name: query
+          schema:
+            type: string
+            maxLength: 160
+      responses:
+        "200":
+          description: Filtered planning items with complete append-only review history
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/QcPlanningReviewItems"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "405":
+          $ref: "#/components/responses/Error"
+        "500":
+          $ref: "#/components/responses/Error"
+        "502":
+          $ref: "#/components/responses/Error"
+    post:
+      operationId: reviewQcPlanningItem
+      summary: Record advisory pending, reviewed, or needs-attention state
+      description: QC manager only. Review evidence does not alter schedules, imports, runs, eligibility, or shipping authority.
+      security:
+        - v3Session: []
+          v3CsrfCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/QcPlanningReviewRequest"
+      responses:
+        "200":
+          description: Exact review retry accepted
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/QcPlanningMutationAccepted"
+        "201":
+          description: Review appended
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/QcPlanningMutationAccepted"
+        "409":
+          description: Canonical current list for stale-revision review or request-ID conflict
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/QcPlanningMutationResult"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "405":
+          $ref: "#/components/responses/Error"
+        "413":
+          $ref: "#/components/responses/Error"
+        "415":
+          $ref: "#/components/responses/Error"
+        "500":
+          $ref: "#/components/responses/Error"
+        "502":
+          $ref: "#/components/responses/Error"
   /api/v3/qc/label-checks:
     post:
       operationId: recordQcLabelCheck
@@ -9224,6 +9401,321 @@ components:
       oneOf:
         - $ref: "#/components/schemas/QcReferenceMutationAccepted"
         - $ref: "#/components/schemas/QcReferenceMutationConflict"
+        - $ref: "#/components/schemas/Error"
+    QcPlanningReviewState:
+      type: string
+      enum: [pending, reviewed, needs-attention]
+    QcPlanningItemInput:
+      type: object
+      additionalProperties: false
+      required: [itemId, sourceKind, scheduleRunId, recipeCode, importId, notes]
+      properties:
+        itemId:
+          type: string
+          format: uuid
+        sourceKind:
+          type: string
+          enum: [applied-recipe, committed-import]
+        scheduleRunId:
+          type: [string, "null"]
+          format: uuid
+        recipeCode:
+          type: [string, "null"]
+        importId:
+          type: [string, "null"]
+          format: uuid
+        notes:
+          type: string
+          maxLength: 1000
+    QcPlanningListInput:
+      type: object
+      additionalProperties: false
+      required: [productionDate, kind, notes, items]
+      properties:
+        productionDate:
+          type: string
+          format: date
+        kind:
+          $ref: "#/components/schemas/QcReferenceKind"
+        notes:
+          type: string
+          maxLength: 1000
+        items:
+          type: array
+          maxItems: 200
+          items:
+            $ref: "#/components/schemas/QcPlanningItemInput"
+    QcPlanningListSaveRequest:
+      type: object
+      additionalProperties: false
+      required: [requestId, listId, expectedRevision, details]
+      properties:
+        requestId:
+          type: string
+          format: uuid
+        listId:
+          type: string
+          format: uuid
+        expectedRevision:
+          type: integer
+          minimum: 0
+        details:
+          $ref: "#/components/schemas/QcPlanningListInput"
+    QcPlanningReviewInput:
+      type: object
+      additionalProperties: false
+      required: [state, notes]
+      properties:
+        state:
+          $ref: "#/components/schemas/QcPlanningReviewState"
+        notes:
+          type: string
+          maxLength: 1000
+    QcPlanningReviewRequest:
+      type: object
+      additionalProperties: false
+      required: [requestId, listId, itemId, expectedRevision, details]
+      properties:
+        requestId:
+          type: string
+          format: uuid
+        listId:
+          type: string
+          format: uuid
+        itemId:
+          type: string
+          format: uuid
+        expectedRevision:
+          type: integer
+          minimum: 1
+        details:
+          $ref: "#/components/schemas/QcPlanningReviewInput"
+    QcPlanningReview:
+      type: object
+      additionalProperties: false
+      required: [revision, state, notes, actorId, reviewedAt]
+      properties:
+        revision:
+          type: integer
+          minimum: 1
+        state:
+          $ref: "#/components/schemas/QcPlanningReviewState"
+        notes:
+          type: string
+        actorId:
+          type: string
+          format: uuid
+        reviewedAt:
+          type: string
+          format: date-time
+    QcPlanningItem:
+      type: object
+      additionalProperties: false
+      required: [itemId, position, active, sourceKind, scheduleRunId, recipeCode, importId, sourceLabel, sourceCount, notes, currentReview, reviews]
+      properties:
+        itemId:
+          type: string
+          format: uuid
+        position:
+          type: integer
+          minimum: 0
+        active:
+          type: boolean
+        sourceKind:
+          type: string
+          enum: [applied-recipe, committed-import]
+        scheduleRunId:
+          type: [string, "null"]
+          format: uuid
+        recipeCode:
+          type: [string, "null"]
+        importId:
+          type: [string, "null"]
+          format: uuid
+        sourceLabel:
+          type: string
+        sourceCount:
+          type: [integer, "null"]
+          minimum: 0
+          maximum: 2000
+        notes:
+          type: string
+        currentReview:
+          anyOf:
+            - $ref: "#/components/schemas/QcPlanningReview"
+            - type: "null"
+        reviews:
+          type: array
+          items:
+            $ref: "#/components/schemas/QcPlanningReview"
+    QcPlanningList:
+      type: object
+      additionalProperties: false
+      required: [listId, productionDate, kind, revision, notes, createdBy, createdAt, updatedBy, updatedAt, items]
+      properties:
+        listId:
+          type: string
+          format: uuid
+        productionDate:
+          type: string
+          format: date
+        kind:
+          $ref: "#/components/schemas/QcReferenceKind"
+        revision:
+          type: integer
+          minimum: 1
+        notes:
+          type: string
+        createdBy:
+          type: string
+          format: uuid
+        createdAt:
+          type: string
+          format: date-time
+        updatedBy:
+          type: string
+          format: uuid
+        updatedAt:
+          type: string
+          format: date-time
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/QcPlanningItem"
+    QcPlanningRun:
+      type: object
+      additionalProperties: false
+      required: [runId, productCode, productionSetupCode, targetCases, recipes]
+      properties:
+        runId:
+          type: string
+          format: uuid
+        productCode:
+          type: string
+        productionSetupCode:
+          type: string
+        targetCases:
+          type: integer
+          minimum: 1
+        recipes:
+          type: array
+          maxItems: 20
+          items:
+            type: object
+            additionalProperties: false
+            required: [code, name]
+            properties:
+              code:
+                type: string
+              name:
+                type: string
+    QcPlanningImport:
+      type: object
+      additionalProperties: false
+      required: [importId, fileName, rowCount, status, createdAt]
+      properties:
+        importId:
+          type: string
+          format: uuid
+        fileName:
+          type: string
+        rowCount:
+          type: integer
+          minimum: 0
+          maximum: 2000
+        status:
+          type: string
+          enum: [staged, applied, undone]
+        createdAt:
+          type: string
+          format: date-time
+    QcPlanning:
+      type: object
+      additionalProperties: false
+      required: [productionDate, schedule, committedImports, lists]
+      properties:
+        productionDate:
+          type: string
+          format: date
+        schedule:
+          type: object
+          additionalProperties: false
+          required: [revision, runs]
+          properties:
+            revision:
+              type: integer
+              minimum: 0
+            runs:
+              type: array
+              maxItems: 100
+              items:
+                $ref: "#/components/schemas/QcPlanningRun"
+        committedImports:
+          type: array
+          items:
+            $ref: "#/components/schemas/QcPlanningImport"
+        lists:
+          type: array
+          items:
+            $ref: "#/components/schemas/QcPlanningList"
+    QcPlanningReviewItem:
+      allOf:
+        - $ref: "#/components/schemas/QcPlanningItem"
+        - type: object
+          additionalProperties: false
+          required: [listId, productionDate, kind, listRevision]
+          properties:
+            listId:
+              type: string
+              format: uuid
+            productionDate:
+              type: string
+              format: date
+            kind:
+              $ref: "#/components/schemas/QcReferenceKind"
+            listRevision:
+              type: integer
+              minimum: 1
+    QcPlanningReviewItems:
+      type: object
+      additionalProperties: false
+      required: [productionDate, items]
+      properties:
+        productionDate:
+          type: string
+          format: date
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/QcPlanningReviewItem"
+    QcPlanningMutationAccepted:
+      type: object
+      additionalProperties: false
+      required: [outcome, replayed, list]
+      properties:
+        outcome:
+          const: accepted
+        replayed:
+          type: boolean
+        list:
+          $ref: "#/components/schemas/QcPlanningList"
+    QcPlanningMutationConflict:
+      type: object
+      additionalProperties: false
+      required: [outcome, replayed, list]
+      properties:
+        outcome:
+          const: conflict
+        replayed:
+          const: false
+        list:
+          anyOf:
+            - $ref: "#/components/schemas/QcPlanningList"
+            - type: "null"
+    QcPlanningMutationResult:
+      oneOf:
+        - $ref: "#/components/schemas/QcPlanningMutationAccepted"
+        - $ref: "#/components/schemas/QcPlanningMutationConflict"
         - $ref: "#/components/schemas/Error"
     QcLiteralCheckInput:
       type: object

@@ -1,14 +1,83 @@
 {
   "version": "v3-impact/1",
-  "base": "11d9f118b9e6b2a758b0618687c4e03ca01fa724",
+  "base": "6250cce1b554b162e2e9883f24790af6494edf9a",
   "entries": [
     {
-      "capability": "readiness",
-      "sourceDigest": "a589849e32fe63f9596c4fd02e16094396c8abe4259808472780ff6c1133704f",
-      "invariants": ["fail-closed", "coverage-traceability"],
-      "tests": ["scripts/browser-failure-evidence.test.mjs"],
+      "capability": "api-auth",
+      "sourceDigest": "8e69ff44b8b9983b5ebfe59e62c956c903162565b8d1c7e96aa580dde459a557",
+      "invariants": [
+        "session-csrf",
+        "role-isolation",
+        "exact-bodies"
+      ],
+      "tests": [
+        "server/qc-api.test.mjs",
+        "server/http-postgres.qc-browser.integration.mjs"
+      ],
       "mode": "extended",
-      "explanation": "The Safari WebKit runner is now serialized without weakening its assertions, and this test verifies the engine-specific command and preserved failure artifacts."
+      "explanation": "Planning routes enforce authenticated record/manage capabilities, CSRF, exact dates, filters and bodies; API and connected tests cover denial, replay, conflict statuses, parameterized identity, and safe failures."
+    },
+    {
+      "capability": "client",
+      "sourceDigest": "2510b6cec976e2daea569d6b42e031fcd342d075c47d548f06794ca3f860ce89",
+      "invariants": [
+        "explicit-save",
+        "accessible-keyboard",
+        "offline-read-only",
+        "reconnect",
+        "responsive-layout"
+      ],
+      "tests": [
+        "e2e/qc.browser.test.mjs",
+        "e2e/qc-accessibility.browser.test.mjs",
+        "e2e/qc-visual.browser.test.mjs"
+      ],
+      "mode": "extended",
+      "explanation": "The planning editor adds explicit revision-fenced saves/reviews, canonical conflict readback, exact reconnect retry, full history, offline lockout, keyboard and responsive coverage, accessibility scans, and four reviewed phone baselines."
+    },
+    {
+      "capability": "run-domain",
+      "sourceDigest": "e3766906d213c253d61366b7afc956d13e4f4ea826a48edf46b5a2e4ca080d4c",
+      "invariants": [
+        "revision-fencing",
+        "idempotency"
+      ],
+      "tests": [
+        "core/qc-service.test.mjs",
+        "db/0034-qc-upcoming-planning.test.sql"
+      ],
+      "mode": "extended",
+      "explanation": "The service normalizes and validates canonical planning responses and exact command hashes; changed service and SQL tests prove source immutability, revision conflicts, exact replay, and request-byte rejection."
+    },
+    {
+      "capability": "database",
+      "sourceDigest": "9928301de2118e3b22a4364fb64fd1e7f14edc067c0b9bae59b6a063a895cec2",
+      "invariants": [
+        "fresh-and-repeat",
+        "execute-only-role",
+        "supported-upgrade",
+        "atomic-commands"
+      ],
+      "tests": [
+        "db/0034-qc-upcoming-planning.test.sql",
+        "db/supported-upgrade-rehearsal.test.sql",
+        "server/http-postgres.qc-browser.integration.mjs"
+      ],
+      "mode": "extended",
+      "explanation": "Migration 0034 adds transactional planning/list/history commands and append-only evidence; paired SQL, schema 0033-to-0034 replay rehearsal, and connected PostgreSQL tests cover repeatability, restricted execution, and source/run invariance."
+    },
+    {
+      "capability": "readiness",
+      "sourceDigest": "4889fe43d9532d5c6c35ae6634aaa3b79738be3e8b3b105cdefe952b75aa13b1",
+      "invariants": [
+        "fail-closed",
+        "coverage-traceability"
+      ],
+      "tests": [
+        "scripts/readiness-coverage.test.mjs"
+      ],
+      "mode": "existing-coverage",
+      "explanation": "The only readiness source change registers the new paired SQL suite. Existing checker tests cover inventory, digest, and fail-closed validation; behavior evidence remains declared by its owning capabilities."
     }
   ]
 }

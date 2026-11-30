@@ -57,7 +57,9 @@ before(async () => {
   const engineName = process.env.BROWSER ?? process.env.BROWSER_ENGINE ?? "chromium";
   const browserType = { chromium, webkit, firefox }[engineName];
   assert.ok(browserType, `Unsupported browser engine: ${engineName}`);
-  browser = await browserType.launch({ headless: true, args: engineName === "chromium" ? ["--no-sandbox"] : [] });
+  const executablePath = engineName === "chromium" ? process.env.CHROMIUM_PATH : undefined;
+  browser = await browserType.launch({ headless: true, args: engineName === "chromium" ? ["--no-sandbox"] : [],
+    ...(executablePath ? { executablePath } : {}) });
 });
 
 after(async () => {
@@ -125,6 +127,16 @@ async function installQcApi(context, access) {
     if (pathname === "/api/v3/runs" && request.method() === "GET") {
       reads.push(pathname);
       return json(route, { runs: [run] });
+    }
+    if (pathname === "/api/v3/qc/planning" && request.method() === "GET") {
+      const productionDate = new URL(request.url()).searchParams.get("productionDate");
+      reads.push(pathname);
+      return json(route, { productionDate, schedule: { revision: 0, runs: [] }, committedImports: [], lists: [] });
+    }
+    if (pathname === "/api/v3/qc/planning" && request.method() === "GET") {
+      const productionDate = new URL(request.url()).searchParams.get("productionDate");
+      reads.push(pathname);
+      return json(route, { productionDate, schedule: { revision: 0, runs: [] }, committedImports: [], lists: [] });
     }
     if (pathname === "/api/v3/qc/targets" && request.method() === "GET") {
       reads.push(pathname);
@@ -356,4 +368,22 @@ test("QC recorder read-only references have no serious accessibility violations"
   assert.equal(await page.getByRole("button", { name: "New reference", exact: true }).count(), 0);
   assert.equal(await page.getByRole("button", { name: "Revise exact text for Outer shipper", exact: true }).count(), 0);
   await expectNoSeriousAccessibilityViolations(page, "recorder read-only references");
+});
+
+test("QC manager phone upcoming planning has no serious accessibility violations", { timeout: 60_000 }, async (t) => {
+  const { page, baseUrl } = await openPage(t, { viewport: { width: 390, height: 844 } });
+  await openQc(page, baseUrl);
+  await page.getByRole("tab", { name: "Upcoming & review", exact: true }).click();
+  await page.getByRole("heading", { name: "Upcoming QC planning", exact: true }).waitFor();
+  await page.getByRole("heading", { name: "Planning review and history", exact: true }).waitFor();
+  await expectNoSeriousAccessibilityViolations(page, "manager phone upcoming planning and review history");
+});
+
+test("QC recorder read-only planning has no serious accessibility violations", { timeout: 60_000 }, async (t) => {
+  const { page, baseUrl } = await openPage(t, { access: "recorder", viewport: { width: 1024, height: 768 } });
+  await openQc(page, baseUrl);
+  await page.getByRole("tab", { name: "Upcoming & review", exact: true }).click();
+  await page.getByText("Your role can read confirmed planning state. Saving and reviewing require manage-qc.", { exact: true }).waitFor();
+  assert.equal(await page.getByRole("button", { name: "Save label list", exact: true }).isDisabled(), true);
+  await expectNoSeriousAccessibilityViolations(page, "recorder read-only upcoming planning");
 });

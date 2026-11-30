@@ -49,6 +49,28 @@ const ALLERGEN_MAPPING = {
   componentKey: COMPONENT.componentKey, productCode: COMPONENT.productCode,
   status: "reviewed", allergens: ["wheat"],
 };
+const PLANNING_LIST_ID = "10000000-0000-4000-8000-000000000020";
+const PLANNING_ITEM_ID = "10000000-0000-4000-8000-000000000021";
+const PLANNING_DATE = "2035-01-06";
+const PLANNING_ITEM = {
+  itemId: PLANNING_ITEM_ID, position: 0, active: true, sourceKind: "applied-recipe",
+  scheduleRunId: RUN_ID, recipeCode: "DOUGH", importId: null,
+  sourceLabel: "PIZZA · SETUP · DOUGH — Dough", sourceCount: null, notes: "Film",
+  currentReview: null, reviews: [],
+};
+const PLANNING_LIST = {
+  listId: PLANNING_LIST_ID, productionDate: PLANNING_DATE, kind: "label", revision: 1,
+  notes: "Upcoming", createdBy: ACTOR_ID, createdAt: "2026-11-25T12:00:00.000Z",
+  updatedBy: ACTOR_ID, updatedAt: "2026-11-25T12:00:00.000Z", items: [PLANNING_ITEM],
+};
+const PLANNING = {
+  productionDate: PLANNING_DATE,
+  schedule: { revision: 7, runs: [{
+    runId: RUN_ID, productCode: "PIZZA", productionSetupCode: "SETUP", targetCases: 20,
+    recipes: [{ code: "DOUGH", name: "Dough" }],
+  }] },
+  committedImports: [], lists: [PLANNING_LIST],
+};
 
 function runRecord(kind, details, overrides = {}) {
   return { ...LOT, kind, details, ...overrides };
@@ -128,6 +150,26 @@ function lotBody(requestId = REQUEST_ID) {
   };
 }
 
+function planningBody(expectedRevision = 0) {
+  return {
+    requestId: REQUEST_ID, listId: PLANNING_LIST_ID, expectedRevision,
+    details: {
+      productionDate: PLANNING_DATE, kind: "label", notes: "Upcoming",
+      items: [{
+        itemId: PLANNING_ITEM_ID, sourceKind: "applied-recipe", scheduleRunId: RUN_ID,
+        recipeCode: "DOUGH", importId: null, notes: "Film",
+      }],
+    },
+  };
+}
+
+function planningReviewBody() {
+  return {
+    requestId: REQUEST_ID, listId: PLANNING_LIST_ID, itemId: PLANNING_ITEM_ID,
+    expectedRevision: 1, details: { state: "reviewed", notes: "Checked" },
+  };
+}
+
 test("QC reads and writes require verified capability-holding staff before database work", async (t) => {
   const anonymous = await withApi(t, { auth: null });
   assert.equal((await send(anonymous.baseUrl, "/api/v3/qc/targets")).status, 401);
@@ -155,6 +197,8 @@ test("QC reads and writes require verified capability-holding staff before datab
   for (const [path, body] of [
     ["/api/v3/qc/references", referenceBody()],
     [`/api/v3/qc/references/${REFERENCE_ID}/status`, referenceStatusBody()],
+    ["/api/v3/qc/planning", planningBody()],
+    ["/api/v3/qc/planning/review", planningReviewBody()],
   ]) {
     const denied = await send(recorder.baseUrl, path, { method: "POST", body });
     assert.equal(denied.status, 403, path);
@@ -189,6 +233,8 @@ test("QC request envelopes and JSON bodies are strict and bounded", async (t) =>
     [`/api/v3/qc/references/${RECORD_ID}/status`, { requestId: REQUEST_ID }, 400],
     ["/api/v3/qc/label-checks", { ...literalBody(), extra: true }, 400],
     ["/api/v3/qc/date-code-checks", { ...literalBody(), details: { subject: "Outer shipper" } }, 400],
+    ["/api/v3/qc/planning", { ...planningBody(), extra: true }, 400],
+    ["/api/v3/qc/planning/review", { ...planningReviewBody(), details: { state: "reviewed" } }, 400],
   ];
   for (const [path, body, status] of cases) {
     assert.equal((await send(api.baseUrl, path, { method: "POST", body })).status, status);
@@ -227,6 +273,11 @@ test("QC route methods return explicit 405 responses with Allow headers", async 
   const referenceDelete = await send(api.baseUrl, "/api/v3/qc/references", { method: "DELETE" });
   assert.equal(referenceDelete.status, 405);
   assert.equal(referenceDelete.headers.get("allow"), "GET, POST");
+  for (const path of ["/api/v3/qc/planning", "/api/v3/qc/planning/review"]) {
+    const planningDelete = await send(api.baseUrl, path, { method: "DELETE" });
+    assert.equal(planningDelete.status, 405, path);
+    assert.equal(planningDelete.headers.get("allow"), "GET, POST");
+  }
   const referenceStatusRead = await send(api.baseUrl, `/api/v3/qc/references/${RECORD_ID}/status`);
   assert.equal(referenceStatusRead.status, 405);
   assert.equal(referenceStatusRead.headers.get("allow"), "POST");
@@ -565,6 +616,84 @@ test("QC label and date-code routes return 201 for evidence and 200 for exact re
   assert.equal(api.calls[1].query_timeout, 5_000);
 });
 
+test("QC planning reads enforce exact dates and bounded review filters", async (t) => {
+  const reviewItem = {
+    ...PLANNING_ITEM, listId: PLANNING_LIST_ID, productionDate: PLANNING_DATE,
+    kind: "label", listRevision: 1,
+  };
+  const api = await withApi(t, {
+    query: async (sql) => ({ rows: [{ result: sql.includes("list_qc_planning_review")
+      ? { productionDate: PLANNING_DATE, items: [reviewItem] } : PLANNING }] }),
+  });
+  const planning = await send(api.baseUrl, `/api/v3/qc/planning?productionDate=${PLANNING_DATE}`);
+  assert.equal(planning.status, 200);
+  assert.deepEqual(await planning.json(), PLANNING);
+  assert.match(api.calls[0].text, /get_qc_planning/u);
+  assert.deepEqual(api.calls[0].values, [ACTOR_ID, PLANNING_DATE]);
+  const review = await send(api.baseUrl,
+    `/api/v3/qc/planning/review?productionDate=${PLANNING_DATE}&kind=label&state=pending&query=Film`);
+  assert.equal(review.status, 200);
+  assert.deepEqual(await review.json(), { productionDate: PLANNING_DATE, items: [reviewItem] });
+  assert.deepEqual(api.calls[1].values, [ACTOR_ID, PLANNING_DATE, "label", "pending", "Film"]);
+  for (const path of [
+    "/api/v3/qc/planning",
+    "/api/v3/qc/planning?productionDate=2035-02-30",
+    "/api/v3/qc/planning?productionDate=2035-01-06&facility=other",
+    "/api/v3/qc/planning?productionDate=2035-01-06&productionDate=2035-01-07",
+    "/api/v3/qc/planning/review?productionDate=2035-01-06&kind=other",
+    "/api/v3/qc/planning/review?productionDate=2035-01-06&state=other",
+  ]) assert.equal((await send(api.baseUrl, path)).status, 400, path);
+  assert.equal(api.calls.length, 2);
+});
+
+test("QC planning writes distinguish creation, update, replay, and canonical conflicts", async (t) => {
+  const accepted = { outcome: "accepted", replayed: false, list: PLANNING_LIST };
+  const api = await withApi(t, {
+    query: async (sql) => ({ rows: [{ result: sql.includes("review_qc_planning_item")
+      ? accepted : { ...accepted, replayed: sql.includes("save_qc_planning_list") && false } }] }),
+  });
+  const created = await send(api.baseUrl, "/api/v3/qc/planning", { method: "POST", body: planningBody() });
+  assert.equal(created.status, 201);
+  assert.match(api.calls[0].text, /save_qc_planning_list/u);
+  const reviewed = await send(api.baseUrl, "/api/v3/qc/planning/review", {
+    method: "POST", body: planningReviewBody(),
+  });
+  assert.equal(reviewed.status, 201);
+  assert.match(api.calls[1].text, /review_qc_planning_item/u);
+  assert.deepEqual(api.calls[1].values.slice(3, 6), [PLANNING_LIST_ID, PLANNING_ITEM_ID, 1]);
+
+  const replayApi = await withApi(t, {
+    query: async () => ({ rows: [{ result: { ...accepted, replayed: true } }] }),
+  });
+  for (const [path, body] of [
+    ["/api/v3/qc/planning", planningBody()],
+    ["/api/v3/qc/planning/review", planningReviewBody()],
+  ]) {
+    const replay = await send(replayApi.baseUrl, path, { method: "POST", body });
+    assert.equal(replay.status, 200, path);
+    assert.equal((await replay.json()).replayed, true);
+  }
+  const updateApi = await withApi(t, {
+    query: async () => ({ rows: [{ result: accepted }] }),
+  });
+  const updated = await send(updateApi.baseUrl, "/api/v3/qc/planning", { method: "POST", body: planningBody(1) });
+  assert.equal(updated.status, 200);
+
+  const conflictApi = await withApi(t, {
+    query: async () => ({ rows: [{ result: {
+      outcome: "conflict", replayed: false, list: { ...PLANNING_LIST, revision: 2 },
+    } }] }),
+  });
+  for (const [path, body] of [
+    ["/api/v3/qc/planning", planningBody(1)],
+    ["/api/v3/qc/planning/review", planningReviewBody()],
+  ]) {
+    const conflict = await send(conflictApi.baseUrl, path, { method: "POST", body });
+    assert.equal(conflict.status, 409, path);
+    assert.equal((await conflict.json()).list.revision, 2);
+  }
+});
+
 test("Every new QC mutation enforces CSRF before reading or writing", async (t) => {
   const api = await withApi(t, { csrf: false });
   for (const [path, body] of [
@@ -572,6 +701,8 @@ test("Every new QC mutation enforces CSRF before reading or writing", async (t) 
     [`/api/v3/qc/references/${REFERENCE_ID}/status`, referenceStatusBody()],
     ["/api/v3/qc/label-checks", literalBody()],
     ["/api/v3/qc/date-code-checks", literalBody()],
+    ["/api/v3/qc/planning", planningBody()],
+    ["/api/v3/qc/planning/review", planningReviewBody()],
   ]) {
     const response = await send(api.baseUrl, path, { method: "POST", body, csrf: false });
     assert.equal(response.status, 403, path);

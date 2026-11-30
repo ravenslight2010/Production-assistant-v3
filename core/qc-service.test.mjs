@@ -438,3 +438,129 @@ test("QC literal storage responses are recomputed and malformed snapshots fail c
   await assert.rejects(() => wrong.service.record({ auth, kind: "label-check", requestId, runId,
     details: { ...details, extra: true } }), /unsupported fields/);
 });
+
+
+const planningListId = "81000000-0000-4000-8000-000000000040";
+const planningItemId = "81000000-0000-4000-8000-000000000041";
+const planningImportId = "81000000-0000-4000-8000-000000000042";
+const planningDate = "2035-09-24";
+
+function planningReview(overrides = {}) {
+  return {
+    revision: 1, state: "reviewed", notes: "Checked", actorId,
+    reviewedAt: updatedAt, ...overrides,
+  };
+}
+
+function planningItem(overrides = {}) {
+  const currentReview = planningReview();
+  return {
+    itemId: planningItemId, position: 0, active: true, sourceKind: "applied-recipe",
+    scheduleRunId: runId, recipeCode: "DOUGH", importId: null,
+    sourceLabel: "PIZZA · SETUP · DOUGH — Dough", sourceCount: null, notes: "Film",
+    currentReview, reviews: [currentReview], ...overrides,
+  };
+}
+
+function planningList(overrides = {}) {
+  return {
+    listId: planningListId, productionDate: planningDate, kind: "label", revision: 2,
+    notes: "Upcoming", createdBy: actorId, createdAt: updatedAt,
+    updatedBy: actorId, updatedAt, items: [planningItem()], ...overrides,
+  };
+}
+
+function planning(overrides = {}) {
+  return {
+    productionDate: planningDate,
+    schedule: {
+      revision: 7,
+      runs: [{
+        runId, productCode: "PIZZA", productionSetupCode: "SETUP", targetCases: 20,
+        recipes: [{ code: "DOUGH", name: "Dough" }],
+      }],
+    },
+    committedImports: [{
+      importId: planningImportId, fileName: "schedule.xlsx", rowCount: 1,
+      status: "staged", createdAt: updatedAt,
+    }],
+    lists: [planningList()], ...overrides,
+  };
+}
+
+test("QC planning reads authorize record-qc and parameterize date and review filters", async () => {
+  const read = serviceWith(planning());
+  const result = await read.service.getPlanning({ auth, productionDate: planningDate });
+  assert.equal(result.committedImports[0].rowCount, 1);
+  assert.match(read.calls[0].text, /get_qc_planning/);
+  assert.deepEqual(read.calls[0].values, [actorId, planningDate]);
+
+  const reviewItem = {
+    ...planningItem(), listId: planningListId, productionDate: planningDate,
+    kind: "label", listRevision: 2,
+  };
+  const filtered = serviceWith({ productionDate: planningDate, items: [reviewItem] });
+  await filtered.service.listPlanningReview({ auth, filters: {
+    productionDate: planningDate, kind: "label", state: "needs-attention", query: "  shipper  ",
+  } });
+  assert.match(filtered.calls[0].text, /list_qc_planning_review/);
+  assert.deepEqual(filtered.calls[0].values, [actorId, planningDate, "label", "needs-attention", "shipper"]);
+  await assert.rejects(() => filtered.service.getPlanning({
+    auth: { ...auth, capabilities: [] }, productionDate: planningDate,
+  }), /QC recording/);
+  await assert.rejects(() => filtered.service.getPlanning({ auth, productionDate: "2035-02-30" }), /valid QC planning production date/);
+});
+
+test("QC planning saves normalize source links and exact command hashes", async () => {
+  const accepted = { outcome: "accepted", replayed: false, list: planningList() };
+  const { service, calls } = serviceWith(accepted);
+  const details = {
+    productionDate: planningDate, kind: "label", notes: "  Upcoming  ",
+    items: [{
+      itemId: planningItemId, sourceKind: "applied-recipe", scheduleRunId: runId,
+      recipeCode: "DOUGH", importId: null, notes: "  Film  ",
+    }],
+  };
+  await service.savePlanningList({ auth, requestId, listId: planningListId, expectedRevision: 1, details });
+  assert.match(calls[0].text, /save_qc_planning_list/);
+  assert.deepEqual(calls[0].values.slice(0, 2), [actorId, requestId]);
+  assert.match(calls[0].values[2], /^[0-9a-f]{64}$/);
+  assert.deepEqual(JSON.parse(calls[0].values[5]), {
+    productionDate: planningDate, kind: "label", notes: "Upcoming",
+    items: [{ itemId: planningItemId, sourceKind: "applied-recipe", notes: "Film",
+      scheduleRunId: runId, recipeCode: "DOUGH", importId: null }],
+  });
+  await assert.rejects(() => service.savePlanningList({
+    auth: { ...auth, capabilities: ["record-qc"] }, requestId, listId: planningListId,
+    expectedRevision: 1, details,
+  }), /QC manager/);
+  await assert.rejects(() => service.savePlanningList({ auth, requestId, listId: planningListId,
+    expectedRevision: 1, details: { ...details, items: [details.items[0], details.items[0]] } }), /item IDs cannot repeat/);
+});
+
+test("QC planning reviews are revision-fenced and malformed import rows fail closed", async () => {
+  const accepted = { outcome: "accepted", replayed: false, list: planningList() };
+  const { service, calls } = serviceWith(accepted);
+  await service.reviewPlanningItem({ auth, requestId, listId: planningListId, itemId: planningItemId,
+    expectedRevision: 1, details: { state: "reviewed", notes: "  Checked  " } });
+  assert.match(calls[0].text, /review_qc_planning_item/);
+  assert.deepEqual(calls[0].values.slice(3, 6), [planningListId, planningItemId, 1]);
+  assert.deepEqual(JSON.parse(calls[0].values[6]), { state: "reviewed", notes: "Checked" });
+
+  const conflict = serviceWith({ outcome: "conflict", replayed: false, list: planningList({ revision: 3 }) });
+  const result = await conflict.service.reviewPlanningItem({ auth, requestId, listId: planningListId,
+    itemId: planningItemId, expectedRevision: 1, details: { state: "pending", notes: "" } });
+  assert.equal(result.list.revision, 3);
+
+  const rawImport = serviceWith(planning({
+    committedImports: [{ ...planning().committedImports[0], runs: [{ brand: "not allowed" }] }],
+  }));
+  await assert.rejects(() => rawImport.service.getPlanning({ auth, productionDate: planningDate }),
+    /invalid response/);
+  const missingReview = serviceWith({ outcome: "accepted", replayed: false,
+    list: planningList({ items: [planningItem({ currentReview: null })] }) });
+  await assert.rejects(() => missingReview.service.savePlanningList({ auth, requestId,
+    listId: planningListId, expectedRevision: 1, details: {
+      productionDate: planningDate, kind: "label", notes: "", items: [],
+    } }), /invalid response/);
+});

@@ -82,6 +82,18 @@ export type QcReferencePublishRequest = components["schemas"]["QcReferencePublis
 export type QcReferenceStatusRequest = components["schemas"]["QcReferenceStatusRequest"];
 export type QcLabelCheckRequest = components["schemas"]["QcLabelCheckRequest"];
 export type QcDateCodeCheckRequest = components["schemas"]["QcDateCodeCheckRequest"];
+export type QcPlanning = components["schemas"]["QcPlanning"];
+export type QcPlanningList = components["schemas"]["QcPlanningList"];
+export type QcPlanningItem = components["schemas"]["QcPlanningItem"];
+export type QcPlanningReview = components["schemas"]["QcPlanningReview"];
+export type QcPlanningReviewItems = components["schemas"]["QcPlanningReviewItems"];
+export type QcPlanningReviewItem = QcPlanningReviewItems["items"][number];
+export type QcPlanningListSaveRequest = components["schemas"]["QcPlanningListSaveRequest"];
+export type QcPlanningReviewRequest = components["schemas"]["QcPlanningReviewRequest"];
+export type QcPlanningReviewState = components["schemas"]["QcPlanningReviewState"];
+export type QcPlanningMutationOutcome =
+  | (components["schemas"]["QcPlanningMutationAccepted"] & { conflict: false })
+  | (components["schemas"]["QcPlanningMutationConflict"] & { conflict: true });
 export type QcReferenceMutationOutcome =
   | (components["schemas"]["QcReferenceMutationAccepted"] & { conflict: false })
   | (components["schemas"]["QcReferenceMutationConflict"] & { conflict: true });
@@ -307,6 +319,92 @@ function isQcReferences(value: unknown): value is QcReferences {
       && /^[A-Za-z0-9_-]+\.[0-9a-f-]{36}$/iu.test(value.nextCursor)));
 }
 
+function isQcPlanningDate(value: unknown): value is string {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/u.test(value)) return false;
+  const parsed = new Date(`${value}T00:00:00.000Z`);
+  return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
+}
+
+function isQcPlanningReview(value: unknown): value is QcPlanningReview {
+  return object(value) && sameKeys(value, ["revision", "state", "notes", "actorId", "reviewedAt"])
+    && Number.isSafeInteger(value.revision) && Number(value.revision) >= 1
+    && ["pending", "reviewed", "needs-attention"].includes(String(value.state))
+    && typeof value.notes === "string" && value.notes.length <= 1000 && nullableQcText(value.notes, 1000)
+    && UUID.test(String(value.actorId)) && isTimestamp(value.reviewedAt);
+}
+
+export function isQcPlanningItem(value: unknown): value is QcPlanningItem {
+  if (!object(value) || !sameKeys(value, ["itemId", "position", "active", "sourceKind", "scheduleRunId", "recipeCode",
+    "importId", "sourceLabel", "sourceCount", "notes", "currentReview", "reviews"])
+    || !UUID.test(String(value.itemId)) || !Number.isSafeInteger(value.position) || Number(value.position) < 0
+    || typeof value.active !== "boolean" || !["applied-recipe", "committed-import"].includes(String(value.sourceKind))
+    || typeof value.sourceLabel !== "string" || value.sourceLabel.length < 1 || value.sourceLabel.length > 500
+    || !nullableQcText(value.sourceLabel, 500) || typeof value.notes !== "string" || !nullableQcText(value.notes, 1000)
+    || !Array.isArray(value.reviews) || !value.reviews.every(isQcPlanningReview)
+    || !(value.reviews as QcPlanningReview[]).every((review, index, reviews) => index === 0
+      || reviews[index - 1]!.revision > review.revision)
+    || !(value.currentReview === null || isQcPlanningReview(value.currentReview))) return false;
+  if (JSON.stringify(value.currentReview) !== JSON.stringify(value.reviews[0] ?? null)) return false;
+  if (value.sourceKind === "applied-recipe") {
+    return UUID.test(String(value.scheduleRunId)) && typeof value.recipeCode === "string"
+      && /^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/u.test(value.recipeCode)
+      && value.importId === null && value.sourceCount === null;
+  }
+  return value.scheduleRunId === null && value.recipeCode === null && UUID.test(String(value.importId))
+    && Number.isSafeInteger(value.sourceCount) && Number(value.sourceCount) >= 0 && Number(value.sourceCount) <= 2000;
+}
+
+export function isQcPlanningList(value: unknown): value is QcPlanningList {
+  if (!object(value) || !sameKeys(value, ["listId", "productionDate", "kind", "revision", "notes", "createdBy",
+    "createdAt", "updatedBy", "updatedAt", "items"]) || !UUID.test(String(value.listId))
+    || !isQcPlanningDate(value.productionDate) || !["label", "date-code"].includes(String(value.kind))
+    || !Number.isSafeInteger(value.revision) || Number(value.revision) < 1
+    || typeof value.notes !== "string" || !nullableQcText(value.notes, 1000)
+    || !UUID.test(String(value.createdBy)) || !isTimestamp(value.createdAt)
+    || !UUID.test(String(value.updatedBy)) || !isTimestamp(value.updatedAt)
+    || !Array.isArray(value.items) || !value.items.every(isQcPlanningItem)) return false;
+  const items = value.items as QcPlanningItem[];
+  return new Set(items.map((item) => item.itemId)).size === items.length
+    && items.filter((item) => item.active).every((item, index) => item.position === index);
+}
+
+export function isQcPlanning(value: unknown): value is QcPlanning {
+  if (!object(value) || !sameKeys(value, ["productionDate", "schedule", "committedImports", "lists"])
+    || !isQcPlanningDate(value.productionDate) || !object(value.schedule)
+    || !sameKeys(value.schedule, ["revision", "runs"]) || !Number.isSafeInteger(value.schedule.revision)
+    || Number(value.schedule.revision) < 0 || !Array.isArray(value.schedule.runs) || value.schedule.runs.length > 100
+    || !Array.isArray(value.committedImports) || !Array.isArray(value.lists)) return false;
+  if (!value.schedule.runs.every((run) => object(run) && sameKeys(run,
+    ["runId", "productCode", "productionSetupCode", "targetCases", "recipes"])
+    && UUID.test(String(run.runId)) && typeof run.productCode === "string"
+    && /^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/u.test(run.productCode)
+    && typeof run.productionSetupCode === "string" && /^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/u.test(run.productionSetupCode)
+    && Number.isSafeInteger(run.targetCases) && Number(run.targetCases) >= 1 && Number(run.targetCases) <= 1_000_000
+    && Array.isArray(run.recipes) && run.recipes.length <= 20
+    && run.recipes.every((recipe) => object(recipe) && sameKeys(recipe, ["code", "name"])
+      && typeof recipe.code === "string" && /^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/u.test(recipe.code)
+      && typeof recipe.name === "string" && recipe.name.length >= 1 && recipe.name.length <= 200))) return false;
+  if (!value.committedImports.every((item) => object(item) && sameKeys(item,
+    ["importId", "fileName", "rowCount", "status", "createdAt"])
+    && UUID.test(String(item.importId)) && typeof item.fileName === "string" && item.fileName.length <= 500
+    && Number.isSafeInteger(item.rowCount) && Number(item.rowCount) >= 0 && Number(item.rowCount) <= 2000
+    && ["staged", "applied", "undone"].includes(String(item.status)) && isTimestamp(item.createdAt))) return false;
+  return value.lists.every((list) => isQcPlanningList(list) && list.productionDate === value.productionDate);
+}
+
+function isQcPlanningReviewItems(value: unknown): value is QcPlanningReviewItems {
+  return object(value) && sameKeys(value, ["productionDate", "items"]) && isQcPlanningDate(value.productionDate)
+    && Array.isArray(value.items) && value.items.every((item) => {
+      if (!object(item) || !sameKeys(item, ["itemId", "position", "active", "sourceKind", "scheduleRunId", "recipeCode",
+        "importId", "sourceLabel", "sourceCount", "notes", "currentReview", "reviews", "listId", "productionDate",
+        "kind", "listRevision"])) return false;
+      const { listId, productionDate, kind, listRevision, ...planningItem } = item;
+      return UUID.test(String(listId)) && productionDate === value.productionDate
+        && ["label", "date-code"].includes(String(kind)) && Number.isSafeInteger(listRevision)
+        && Number(listRevision) >= 1 && isQcPlanningItem(planningItem);
+    });
+}
+
 function validQcLiteralEvaluation(record: Record<string, unknown>, details: Record<string, unknown>): boolean {
   if (!sameKeys(details, ["subject", "observedText", "referenceId", "expectedReferenceRevision", "notes",
     "comparison", "reference", "outcome", "notEvaluatedReason"])
@@ -493,6 +591,78 @@ export async function setQcReferenceStatus(referenceId: string,
   });
   const value: unknown = result.response.status === 409 ? result.error : await unwrap(result);
   return confirmQcReferenceMutation(value, referenceId, request.expectedRevision, request.status);
+}
+
+export async function getQcPlanning(productionDate: string): Promise<QcPlanning> {
+  const result: unknown = await unwrap(await client.GET("/api/v3/qc/planning", {
+    params: { query: { productionDate } },
+  }));
+  if (!isQcPlanning(result) || result.productionDate !== productionDate) {
+    throw new ApiError("The QC planning sources were incomplete. Refresh and retry.", 502);
+  }
+  return result;
+}
+
+export async function listQcPlanningReview(filters: {
+  productionDate: string;
+  kind?: "label" | "date-code";
+  state?: QcPlanningReviewState;
+  query?: string;
+}): Promise<QcPlanningReviewItems> {
+  const result: unknown = await unwrap(await client.GET("/api/v3/qc/planning/review", {
+    params: { query: filters },
+  }));
+  if (!isQcPlanningReviewItems(result) || result.productionDate !== filters.productionDate) {
+    throw new ApiError("The QC planning review was incomplete. Refresh and retry.", 502);
+  }
+  return result;
+}
+
+function confirmQcPlanningMutation(value: unknown, listId: string, expectedRevision: number,
+  review?: { itemId: string; state: QcPlanningReviewState; notes: string }): QcPlanningMutationOutcome {
+  if (!object(value) || !sameKeys(value, ["outcome", "replayed", "list"])
+    || typeof value.replayed !== "boolean" || !(value.list === null || isQcPlanningList(value.list))) {
+    throw new ApiError("The server did not confirm the QC planning change. Retry the same request.", 502);
+  }
+  if (value.outcome === "conflict") {
+    if (value.replayed !== false) {
+      throw new ApiError("The server did not confirm the QC planning conflict. Refresh and review it.", 502);
+    }
+    return { ...(value as unknown as components["schemas"]["QcPlanningMutationConflict"]), conflict: true };
+  }
+  if (value.outcome !== "accepted" || value.list === null
+    || value.list.listId !== listId.toLowerCase() || value.list.revision !== expectedRevision + 1) {
+    throw new ApiError("The server did not confirm the QC planning change. Retry the same request.", 502);
+  }
+  if (review) {
+    const item = value.list.items.find((candidate) => candidate.itemId === review.itemId.toLowerCase() && candidate.active);
+    if (!item || item.currentReview?.state !== review.state || item.currentReview.notes !== review.notes) {
+      throw new ApiError("The server did not confirm the QC planning review. Retry the same request.", 502);
+    }
+  }
+  return { ...(value as unknown as components["schemas"]["QcPlanningMutationAccepted"]), conflict: false };
+}
+
+export async function saveQcPlanningList(request: QcPlanningListSaveRequest): Promise<QcPlanningMutationOutcome> {
+  const result = await client.POST("/api/v3/qc/planning", {
+    params: { header: mutationHeaders() }, body: request,
+  });
+  const possibleConflict: unknown = result.error;
+  const value: unknown = result.response.status === 409 && object(possibleConflict) && possibleConflict.outcome === "conflict"
+    ? possibleConflict : await unwrap(result);
+  return confirmQcPlanningMutation(value, request.listId, request.expectedRevision);
+}
+
+export async function reviewQcPlanningItem(request: QcPlanningReviewRequest): Promise<QcPlanningMutationOutcome> {
+  const result = await client.POST("/api/v3/qc/planning/review", {
+    params: { header: mutationHeaders() }, body: request,
+  });
+  const possibleConflict: unknown = result.error;
+  const value: unknown = result.response.status === 409 && object(possibleConflict) && possibleConflict.outcome === "conflict"
+    ? possibleConflict : await unwrap(result);
+  return confirmQcPlanningMutation(value, request.listId, request.expectedRevision, {
+    itemId: request.itemId, state: request.details.state, notes: request.details.notes,
+  });
 }
 
 export async function recordQcLabelCheck(request: QcLabelCheckRequest): Promise<QcRecordResult> {

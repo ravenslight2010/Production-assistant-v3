@@ -62,12 +62,18 @@ async function main() {
   const reviewerUsername = `QcReviewer${suffix}`;
   const reviewerPassword = "v3-qc-browser-reviewer-password";
   const laterLot = `LOT-${suffix}-LATER`;
+  const planningDate = "2035-06-17";
+  const planningScheduleRunId = randomUUID();
+  const planningImportId = randomUUID();
+  const planningFileName = `synthetic-qc-${suffix}.xlsx`;
+  const planningRequests = [];
   const errors = [];
   const writes = [];
   const lotRequests = [];
   const labelRequests = [];
   let loseLotResponse = false;
   let loseLabelResponse = false;
+  let losePlanningResponse = false;
   let offline = false;
   let serverInstance;
   let browser;
@@ -120,6 +126,23 @@ async function main() {
       await route.continue();
     });
 
+    await context.route("**/api/v3/qc/planning", async (route) => {
+      if (route.request().method() !== "POST") {
+        await route.continue();
+        return;
+      }
+      const body = route.request().postDataJSON();
+      planningRequests.push(body);
+      if (losePlanningResponse) {
+        losePlanningResponse = false;
+        const committed = await route.fetch();
+        assert.equal(committed.status(), 201, await committed.text());
+        await route.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ error: "Synthetic planning response loss after the PostgreSQL commit." }) });
+        return;
+      }
+      await route.continue();
+    });
+
     await authenticateBrowserContext(baseUrl, context);
     await page.goto(baseUrl);
     await page.getByRole("heading", { name: "Run control", exact: true }).waitFor();
@@ -138,6 +161,122 @@ async function main() {
     await selectQcRun(page, createdRun.id, runLabel);
     await page.getByText("0", { exact: true }).first().waitFor();
 
+    const managerIdentity = await adminPool.query(
+      "SELECT id FROM v3.staff_accounts WHERE lower(username) = lower($1)", [MANAGER_USERNAME]);
+    assert.equal(managerIdentity.rowCount, 1);
+    const managerId = managerIdentity.rows[0].id;
+    const facilityIdentity = await adminPool.query("SELECT facility_id FROM v3.facility_scope WHERE singleton");
+    assert.equal(facilityIdentity.rowCount, 1);
+    const facilityId = facilityIdentity.rows[0].facility_id;
+    const setupSource = await adminPool.query(
+      "SELECT data FROM v3.master_records WHERE facility_id = $1 AND kind = 'production-setups' AND code = 'LINE-A'", [facilityId]);
+    assert.equal(setupSource.rowCount, 1);
+    const planningRecipeCode = setupSource.rows[0].data.recipe_codes[0];
+    assert.equal(typeof planningRecipeCode, "string");
+    await adminPool.query(
+      `INSERT INTO v3.production_schedules(facility_id, production_date, revision, plan, updated_by)
+       VALUES ($1, $2, 4, $3, $4)`,
+      [facilityId, planningDate, {
+        productionStartTime: "06:00", breaks: [], runs: [{ id: planningScheduleRunId,
+          productCode: "DOUGH-A", productionSetupCode: "LINE-A", runTemplateCode: `QC-${suffix}`,
+          targetCases: 8, notes: "Schedule-owned planning source" }],
+      }, managerId],
+    );
+    await adminPool.query(
+      `INSERT INTO v3.schedule_imports(facility_id, import_id, actor_id, request_id, request_hash, source, runs, created_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, clock_timestamp())`,
+      [facilityId, planningImportId, managerId, `qc-planning-import-${suffix}`, "a".repeat(64),
+        JSON.stringify({ fileName: planningFileName, fileSha256: "b".repeat(64), parserVersion: "connected-test" }),
+        JSON.stringify([{ id: planningScheduleRunId, date: planningDate, brand: "Synthetic", flavor: "QC", targetCases: 8,
+          source: { sheet: "Day", row: 4, cells: { brand: "A4" } } }])],
+    );
+    await adminPool.query(
+      "INSERT INTO v3.schedule_import_dates(facility_id, import_id, production_date, status) VALUES ($1, $2, $3, 'applied')",
+      [facilityId, planningImportId, planningDate],
+    );
+    const planningScheduleBefore = await adminPool.query(
+      "SELECT to_jsonb(s) AS value FROM v3.production_schedules s WHERE facility_id = $1 AND production_date = $2",
+      [facilityId, planningDate]);
+    const planningImportBefore = await adminPool.query(
+      "SELECT to_jsonb(i) AS value FROM v3.schedule_imports i WHERE facility_id = $1 AND import_id = $2",
+      [facilityId, planningImportId]);
+    const runCountBeforePlanning = await adminPool.query("SELECT count(*)::integer AS count FROM v3.runs WHERE facility_id = $1", [facilityId]);
+
+    await page.getByRole("tab", { name: "Upcoming & review", exact: true }).click();
+    await page.getByLabel("Production date", { exact: true }).fill(planningDate);
+    await page.getByRole("button", { name: `Add ${planningRecipeCode} to label planning`, exact: true }).click();
+    await page.getByRole("button", { name: `Add ${planningFileName} to label planning`, exact: true }).click();
+    let planningEditor = page.locator('form[aria-label="label QC planning editor"]');
+    await planningEditor.getByRole("button", { name: "Move item 2 up", exact: true }).click();
+    await planningEditor.getByLabel("Item notes", { exact: true }).nth(1).fill("Connected recipe note");
+    await planningEditor.getByRole("textbox", { name: "Reviewer list notes", exact: true }).fill("Connected upcoming labels");
+    losePlanningResponse = true;
+    await planningEditor.getByRole("button", { name: "Save label list", exact: true }).click();
+    await page.getByRole("alert").filter({ hasText: "Synthetic planning response loss after the PostgreSQL commit." }).waitFor();
+    await page.reload();
+    await page.getByRole("heading", { name: "Quality control", exact: true }).waitFor();
+    await page.getByRole("status").filter({ hasText: "One planning-list change has not been confirmed." }).waitFor();
+    await page.getByRole("button", { name: "Retry same request", exact: true }).click();
+    await page.getByRole("status").filter({ hasText: "Previous request confirmed by exact retry. Planning list saved at revision 1." }).waitFor();
+    assert.equal(planningRequests.length, 2);
+    assert.deepEqual(planningRequests[0], planningRequests[1]);
+    const planningListId = planningRequests[0].listId;
+    const committedPlanningLists = await adminPool.query(
+      "SELECT revision FROM v3.qc_planning_lists WHERE facility_id = $1 AND list_id = $2", [facilityId, planningListId]);
+    assert.equal(committedPlanningLists.rowCount, 1);
+    assert.equal(Number(committedPlanningLists.rows[0].revision), 1, "exact reconnect retry must persist one planning revision");
+
+    await selectQcRun(page, createdRun.id, runLabel);
+    await page.getByRole("tab", { name: "Upcoming & review", exact: true }).click();
+    await page.getByLabel("Production date", { exact: true }).fill(planningDate);
+    planningEditor = page.locator('form[aria-label="label QC planning editor"]');
+    await page.waitForFunction(() => [...document.querySelectorAll('form[aria-label="label QC planning editor"] textarea')]
+      .some((field) => field instanceof HTMLTextAreaElement && field.value === "Connected upcoming labels"));
+    assert.equal(await planningEditor.getByRole("textbox", { name: "Reviewer list notes", exact: true }).inputValue(), "Connected upcoming labels");
+    const connectedReviewSection = page.locator('section[aria-labelledby="qc-planning-review-heading"]');
+    const connectedRecipeReview = connectedReviewSection.locator("article").filter({ hasText: planningRecipeCode });
+    await connectedRecipeReview.getByRole("combobox", { name: "Review state", exact: true }).selectOption("reviewed");
+    await connectedRecipeReview.getByLabel("Reviewer notes", { exact: true }).fill("Connected reviewer evidence");
+    await connectedRecipeReview.getByRole("button", { name: "Record review", exact: true }).click();
+    await page.getByRole("status").filter({ hasText: "Advisory review recorded at list revision 2" }).waitFor();
+    const currentReviewMetadata = connectedRecipeReview.getByText(new RegExp(`Review revision 1 · actor\\s*${managerId}`));
+    await currentReviewMetadata.waitFor();
+    assert.equal(await currentReviewMetadata.locator("time").count(), 1);
+
+    await page.getByRole("tab", { name: "Date codes", exact: true }).click();
+    await page.getByRole("button", { name: `Add ${planningFileName} to date-code planning`, exact: true }).click();
+    planningEditor = page.locator('form[aria-label="date-code QC planning editor"]');
+    await planningEditor.getByRole("textbox", { name: "Reviewer list notes", exact: true }).fill("Connected date-code list");
+    await planningEditor.getByRole("button", { name: "Save date-code list", exact: true }).click();
+    await page.getByRole("status").filter({ hasText: "Planning list saved at revision 1." }).waitFor();
+
+    const planningEvidence = await adminPool.query(
+      `SELECT kind, run_id FROM v3.qc_records
+       WHERE facility_id = $1 AND kind IN ('planning-list-saved', 'planning-item-reviewed') ORDER BY sequence`, [facilityId]);
+    assert.deepEqual(planningEvidence.rows.map((row) => row.kind),
+      ["planning-list-saved", "planning-item-reviewed", "planning-list-saved"]);
+    assert.ok(planningEvidence.rows.every((row) => row.run_id === null), "planning evidence must not attach to a live run");
+    const planningHistory = await adminPool.query(
+      `SELECT state, notes, actor_id, reviewed_at FROM v3.qc_planning_review_history
+       WHERE facility_id = $1 AND list_id = $2`, [facilityId, planningListId]);
+    assert.equal(planningHistory.rowCount, 1);
+    assert.equal(planningHistory.rows[0].state, "reviewed");
+    assert.equal(planningHistory.rows[0].notes, "Connected reviewer evidence");
+    assert.equal(planningHistory.rows[0].actor_id, managerId);
+    assert.ok(planningHistory.rows[0].reviewed_at);
+    const planningScheduleAfter = await adminPool.query(
+      "SELECT to_jsonb(s) AS value FROM v3.production_schedules s WHERE facility_id = $1 AND production_date = $2",
+      [facilityId, planningDate]);
+    const planningImportAfter = await adminPool.query(
+      "SELECT to_jsonb(i) AS value FROM v3.schedule_imports i WHERE facility_id = $1 AND import_id = $2",
+      [facilityId, planningImportId]);
+    assert.deepEqual(planningScheduleAfter.rows, planningScheduleBefore.rows, "QC planning must not change the schedule");
+    assert.deepEqual(planningImportAfter.rows, planningImportBefore.rows, "QC planning must not change the import");
+    const runCountAfterPlanning = await adminPool.query("SELECT count(*)::integer AS count FROM v3.runs WHERE facility_id = $1", [facilityId]);
+    assert.deepEqual(runCountAfterPlanning.rows, runCountBeforePlanning.rows, "QC planning must not create live runs");
+
+    await page.getByRole("tab", { name: "Run", exact: true }).click();
+    await selectQcRun(page, createdRun.id, runLabel);
     await page.getByRole("tab", { name: /^Targets/ }).click();
     await page.getByRole("button", { name: "New target", exact: true }).click();
     await page.getByLabel("Target key", { exact: true }).fill(targetKey);
@@ -476,6 +615,11 @@ async function main() {
     await page.getByRole("tab", { name: /^Targets/ }).click();
     assert.equal(await page.getByRole("button", { name: "New target", exact: true }).isDisabled(), true);
     assert.equal(await page.getByRole("button", { name: `Edit target ${targetKey}`, exact: true }).isDisabled(), true);
+    await page.getByRole("tab", { name: "Upcoming & review", exact: true }).click();
+    await page.getByLabel("Production date", { exact: true }).fill(planningDate);
+    assert.equal(await page.getByRole("button", { name: "Save label list", exact: true }).isDisabled(), true);
+    assert.equal(await page.locator('section[aria-labelledby="qc-planning-review-heading"]')
+      .getByRole("button", { name: "Record review", exact: true }).first().isDisabled(), true);
     assert.equal(writes.length, writesBeforeOffline, "offline QC must not issue writes");
     await context.setOffline(false);
     offline = false;
@@ -519,7 +663,7 @@ async function main() {
     await operatorContext.close();
 
     assert.deepEqual(errors, [], "the real QC browser journey must have no unexpected browser or server errors");
-    console.log("V3 authenticated Chromium/PostgreSQL QC journey passed: run context; revision-fenced target creation; post-commit response-loss exact retry with one persisted lot; pre-run/30-minute weight and Brix evidence; reload and two-session canonical readback; stale-target review with immutable snapshots; NFC-normalized reference publication; automatic and explicit literal checks; post-commit literal response-loss retry with one persisted record; canonical stale-reference review; immutable literal/reference history; missing and withdrawn non-evaluation; reference withdrawal/reactivation; effective-component, allergen/staging, and cleaning evidence; denied self-verification and independent manager verification; exact sign-off with later-evidence 409 and no duplicate sign-off; run-state invariance; offline write lockout for every QC control; operator denial without QC reads; desktop/phone/tablet overflow checks for targets, references, and advisory checks.");
+    console.log("V3 authenticated Chromium/PostgreSQL QC journey passed: run context; revision-fenced target creation; post-commit response-loss exact retry with one persisted lot; pre-run/30-minute weight and Brix evidence; reload and two-session canonical readback; stale-target review with immutable snapshots; NFC-normalized reference publication; automatic and explicit literal checks; post-commit literal response-loss retry with one persisted record; canonical stale-reference review; immutable literal/reference history; missing and withdrawn non-evaluation; reference withdrawal/reactivation; effective-component, allergen/staging, and cleaning evidence; denied self-verification and independent manager verification; exact sign-off with later-evidence 409 and no duplicate sign-off; upcoming applied-recipe/aggregate-import lists with real response-loss exact retry, reviewer actor/timestamp/history, schedule/import/run invariance, separate date-code planning, and null planning run links; run-state invariance; offline write lockout for every QC control; operator denial without QC reads; desktop/phone/tablet overflow checks for targets, references, and advisory checks.");
     await secondPage.close();
   } finally {
     if (browser) await browser.close();

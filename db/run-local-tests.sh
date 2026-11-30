@@ -768,8 +768,8 @@ fi
 # Slice 2-3 migrations and transaction tests are both safe to re-run.
 "${PSQL[@]}" -f "$ROOT/db/0026-qc-run-verification.sql" >/dev/null
 "${PSQL[@]}" -f "$ROOT/db/0032-qc-advisory-references.sql" >/dev/null
-# Supported previous-boundary rehearsal: schema 0032 state and an unresolved
-# command receipt must survive the 0033 upgrade and repeated migration.
+# Previous schedule boundary: schema 0032 state and an unresolved command
+# receipt must survive the 0033 upgrade and repeated migration.
 "${PSQL[@]}" -c "
   INSERT INTO v3.production_schedules (
     facility_id, production_date, revision, plan, time_zone, updated_by, updated_at
@@ -791,6 +791,9 @@ fi
 # Safe to re-run (idempotent function replace).
 "${PSQL[@]}" -f "$ROOT/db/0033-schedule-qa-and-reorder.sql" >/dev/null
 "${PSQL[@]}" -f "$ROOT/db/0033-schedule-qa-and-reorder.sql" >/dev/null
+# Apply the 0034 planning boundary. Stateful replay rehearsal runs beside
+# its transaction tests so its enabled manager cannot affect older fixtures.
+"${PSQL[@]}" -f "$ROOT/db/0034-qc-upcoming-planning.sql" >/dev/null
 "${PSQL[@]}" -c "
   GRANT EXECUTE ON FUNCTION v3.apply_production_schedule_command(uuid, uuid, date, text, text, bigint, jsonb) TO v3_api_test;
   GRANT EXECUTE ON FUNCTION v3.list_schedule_run_templates(uuid) TO v3_api_test;
@@ -963,6 +966,74 @@ fi
 "${PSQL[@]}" -f "$ROOT/db/0026-qc-run-verification.test.sql"
 "${PSQL[@]}" -f "$ROOT/db/0032-qc-advisory-references.test.sql"
 "${PSQL[@]}" -f "$ROOT/db/0033-schedule-qa-and-reorder.test.sql" >/dev/null
+"${PSQL[@]}" -c "
+  DO \$\$
+  DECLARE
+    v_facility uuid;
+    v_manager uuid;
+  BEGIN
+    SELECT facility_id INTO STRICT v_facility FROM v3.facility_scope WHERE singleton;
+    v_manager := '89000000-0000-4000-8000-000000000001';
+    INSERT INTO v3.staff_accounts(id, username, password_hash, disabled)
+    VALUES (v_manager, 'Schema0034Manager', '$BOOTSTRAP_HASH', false);
+    INSERT INTO v3.user_roles(user_id, role_name) VALUES (v_manager, 'manager');
+    INSERT INTO v3.qc_planning_lists(
+      facility_id, list_id, production_date, kind, revision, notes,
+      created_by, created_at, updated_by, updated_at
+    ) VALUES (
+      v_facility, '89000000-0000-4000-8000-000000000034', DATE '2035-01-06',
+      'label', 1, 'Preserved planning list', v_manager, clock_timestamp(), v_manager, clock_timestamp()
+    );
+    INSERT INTO v3.qc_planning_items(
+      facility_id, list_id, item_id, position, source_kind, import_id,
+      source_label, source_count, notes, created_at, updated_at
+    ) VALUES (
+      v_facility, '89000000-0000-4000-8000-000000000034',
+      '89000000-0000-4000-8000-000000000035', 0, 'committed-import',
+      '89000000-0000-4000-8000-000000000036', 'Preserved aggregate', 0, '',
+      clock_timestamp(), clock_timestamp()
+    );
+    INSERT INTO v3.qc_planning_review_history(
+      facility_id, list_id, item_id, review_revision, state, notes, actor_id
+    ) VALUES (
+      v_facility, '89000000-0000-4000-8000-000000000034',
+      '89000000-0000-4000-8000-000000000035', 1, 'reviewed', 'Preserved review', v_manager
+    );
+    INSERT INTO v3.qc_command_receipts(facility_id, actor_id, request_id, request_hash, response)
+    VALUES (
+      v_facility, v_manager, 'schema-0033-planning-reconnect', repeat('b', 64),
+      '{\"outcome\":\"accepted\",\"replayed\":false}'::jsonb
+    );
+  END
+  \$\$;
+" >/dev/null
+"${PSQL[@]}" -f "$ROOT/db/0034-qc-upcoming-planning.sql" >/dev/null
+"${PSQL[@]}" -c "
+  DO \$\$
+  DECLARE
+    v_manager uuid;
+    v_replay jsonb;
+  BEGIN
+    v_manager := '89000000-0000-4000-8000-000000000001';
+    ASSERT (SELECT count(*) FROM v3.qc_planning_review_history
+      WHERE list_id = '89000000-0000-4000-8000-000000000034') = 1,
+      'The 0034 repeat migration erased planning review history';
+    v_replay := v3.save_qc_planning_list(v_manager, 'schema-0033-planning-reconnect', repeat('b', 64),
+      '89000000-0000-4000-8000-000000000034', 999,
+      '{\"productionDate\":\"2035-01-06\",\"kind\":\"label\",\"notes\":\"Preserved planning list\",\"items\":[]}'::jsonb);
+    ASSERT v_replay->>'outcome' = 'accepted' AND v_replay->>'replayed' = 'true',
+      'The preserved 0033 planning receipt did not replay exactly';
+    ASSERT (SELECT revision FROM v3.qc_planning_lists
+      WHERE list_id = '89000000-0000-4000-8000-000000000034') = 1,
+      'Receipt replay changed the preserved planning revision';
+  END
+  \$\$;
+" >/dev/null
+# The persisted receipt/list/history rows intentionally retain the actor UUID,
+# but the synthetic enabled account must not consume the later bootstrap fixture.
+"${PSQL[@]}" -c "DELETE FROM v3.staff_accounts WHERE id = '89000000-0000-4000-8000-000000000001';" >/dev/null
+"${PSQL[@]}" -f "$ROOT/db/0034-qc-upcoming-planning.test.sql" >/dev/null
+"${PSQL[@]}" -f "$ROOT/db/0034-qc-upcoming-planning.test.sql" >/dev/null
 "${PSQL[@]}" -f "$ROOT/db/supported-upgrade-rehearsal.test.sql"
 ACCOUNT_FUNCTION_PRIVILEGES="$("${PSQL[@]}" -c "
   SET ROLE v3_api_test;
@@ -1231,7 +1302,7 @@ printf 'V3 run-to-inventory snapshot, shortage, and retry checks passed.\n'
 printf 'Restricted API run/inventory command grants passed: %s\n' "$INVENTORY_COMPLETION_PRIVILEGES"
 printf 'Synthetic setup family count, identity, replay, rollback, undo, and facility-scope checks passed.\n'
 printf 'Synthetic V1-to-V3 setup and staff transfer rehearsal passed.\n'
-printf 'Schema 0032 to 0033 state preservation, repeat migration, and restricted-role reconnect replay passed.\n'
+printf 'Schema 0033 to 0034 planning/history preservation, repeat migrations, and restricted-role reconnect replay passed.\n'
 printf 'Account lifecycle function grants passed: %s\n' "$ACCOUNT_FUNCTION_PRIVILEGES"
 printf 'Concurrent invitation acceptance passed: %s (%s)\n' "$INVITATION_RACE_RESULTS" "$INVITATION_RACE_STATE"
 printf 'Runtime function grants and full importer gauntlet passed.\n'
