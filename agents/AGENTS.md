@@ -129,7 +129,9 @@ see [the operator guide](../docs/readiness.md). Missing private infrastructure
 blocks qualification rather than becoming a synthetic-data pass.
 Ordinary PRs and public main runs use automated coverage checks without a second
 maintainer's approval, as approved by the owner. Protected private execution
-retains independent approval; green public checks are not full readiness.
+uses automatic isolated GitHub-hosted execution with pinned privately stored
+workbooks and reviewed expectations. No external controller or per-run reviewer
+is required. Green public checks alone are not full readiness.
 
 `Test` preserves the stable public check through reusable readiness lanes.
 Full main readiness adds exact-analysis security findings and protected private

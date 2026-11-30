@@ -1,10 +1,10 @@
 {
   "version": "v3-impact/1",
-  "base": "d8981b5e666e05127b6133dca8860dfcfa5321f2",
+  "base": "d8070752f2716fe4863bdb7422f09ab6d2b70286",
   "entries": [
     {
       "capability": "readiness",
-      "sourceDigest": "bac5f1d618b41920800696683cb79f0dc30baa0eb677061140a1c5f24a1b18e0",
+      "sourceDigest": "c009e01e7a907a312109c093bb5b057bd5734b0781f484a59953bb13808eeec0",
       "invariants": [
         "exact-revision",
         "fail-closed",
@@ -12,10 +12,13 @@
         "coverage-traceability"
       ],
       "tests": [
-        "scripts/readiness-coverage.test.mjs"
+        "scripts/readiness-private.test.mjs",
+        "scripts/readiness-evidence.test.mjs",
+        "scripts/readiness-runner.test.mjs",
+        "scripts/readiness-workflows.test.mjs"
       ],
       "mode": "extended",
-      "explanation": "The owner approved automated public main coverage. Tests cover explicit opt-in for main push/manual events, review defaults for missing/unknown policy and non-main refs/events, independent PR policy, and continued rejection of invalid invariant references or unexplained retirements. Private approval, signed receipts, security authorization and protected-runner blockers are unchanged."
+      "explanation": "The owner approved real private corpus execution in automatic GitHub-hosted jobs, replacing the external controller and per-run approval. Tests enforce trusted main ancestry, private repository visibility, safe paths, pinned input hashes, six actual private tests without skips, credential-free read-only network-isolated execution, bounded output, cancellation cleanup and sanitized failures. Evidence rejects mismatched source/input/run identities and false independent approval. Separate scoped secret-alert credentials remain required; missing approved expectations, authorization or isolation still block rather than becoming a pass."
     }
   ]
 }

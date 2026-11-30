@@ -35,8 +35,11 @@ jobs:
           REQUESTED_REVISION: ${{ inputs.revision || github.sha }}
           PUSH_BASE: ${{ github.event.before }}
         run: |
+          test "$GITHUB_REF" = refs/heads/main
           [[ "$REQUESTED_REVISION" =~ ^[a-f0-9]{40}$ ]] || exit 1
           git cat-file -e "$REQUESTED_REVISION^{commit}"
+          # Reject unmerged candidates before a job can receive private credentials.
+          git merge-base --is-ancestor "$REQUESTED_REVISION" refs/remotes/origin/main
           base="$PUSH_BASE"
           if [ -z "$base" ]; then base="$(git rev-parse "$REQUESTED_REVISION^1")"; fi
           [[ "$base" =~ ^[a-f0-9]{40}$ ]] || exit 1
@@ -95,6 +98,7 @@ jobs:
           READINESS_CODEQL_RESULT: ${{ needs.codeql.result }}
           READINESS_SARIF_ID: ${{ needs.codeql.outputs.sarif-id }}
           READINESS_GITLEAKS_RESULT: ${{ steps.gitleaks.outcome }}
+          READINESS_SECRET_SCAN_TOKEN: ${{ secrets.READINESS_SECRET_SCAN_TOKEN }}
         run: node scripts/readiness-runner.mjs static-security
       - name: Retain sanitized security evidence
         if: always()
@@ -107,26 +111,40 @@ jobs:
           retention-days: 90
 
   private-workbooks:
-    name: Protected workbook qualification
+    name: Automatic private workbook qualification
     needs: [revision]
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
       contents: read
-      id-token: write
     steps:
       - uses: actions/checkout@v7
         with:
           ref: ${{ needs.revision.outputs.commit }}
+          fetch-depth: 0
           persist-credentials: false
+      - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
-      # No dependency install, customer data, private logs or app execution here.
-      # The separate controller must approve/isolate the exact candidate.
-      - name: Request signed protected qualification
+      - name: Install dependencies before accessing private inputs
+        id: private-install
+        run: pnpm install --frozen-lockfile
+      - name: Install hosted Linux isolation runtime
+        id: private-isolation
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bubblewrap
+          # Ubuntu's AppArmor user-namespace restriction otherwise denies bwrap.
+          # This is a disposable GitHub-hosted VM, never the application host.
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: Qualify private inputs in a network-disabled sandbox
+        if: ${{ !cancelled() }}
+        env:
+          READINESS_PRIVATE_PREPARED: ${{ steps.private-install.outcome == 'success' && steps.private-isolation.outcome == 'success' }}
+          READINESS_CORPUS_TOKEN: ${{ secrets.READINESS_CORPUS_TOKEN }}
         run: node scripts/readiness-runner.mjs private-workbooks
-      - name: Retain only allowlisted signed result
+      - name: Retain only allowlisted aggregate result
         if: always()
         uses: actions/upload-artifact@v7
         with:

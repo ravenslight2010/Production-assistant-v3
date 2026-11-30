@@ -1,5 +1,5 @@
 {
-  "version": "v3-readiness/3",
+  "version": "v3-readiness/4",
   "publicPrReview": "automated",
   "publicMainReview": "automated",
   "evidenceVersion": "v3-readiness-evidence/1",
@@ -8,11 +8,13 @@
   "maxEvidenceAgeSeconds": 21600,
   "publicReportRetentionDays": 90,
   "failureRetentionDays": 14,
-  "privateController": {
-    "enabled": false,
-    "origin": null,
-    "audience": "v3-private-qualification",
-    "publicKey": null
+  "privateWorkbooks": {
+    "mode": "github-hosted",
+    "repository": "ravenslight2010/Production-assistant-v3-test-data",
+    "revision": "372c65a60f52d5f8ffbdf314a20a0172c766dd60",
+    "manifestDigest": "6079f7f94099d26e69bd013e7ba8dd92db23d3f078cd820d57cd1f83ba2ae0d8",
+    "expectationsDigest": null,
+    "expectedTests": 6
   },
   "operationalApproval": "Not granted by this pipeline",
   "publicPrivateCorpusSkips": [
@@ -33,8 +35,5 @@
     "QC advisory checks match their reviewed desktop Chromium baseline",
     "QC advisory checks match their reviewed phone Chromium baseline"
   ],
-  "requiredGaps": [
-    {"id": "independent-review-controls", "owner": "repository-administrator", "reason": "Enforce required public statuses and independent protected-qualification approval. Public PR and main coverage intentionally use automated checks without a second reviewer."},
-    {"id": "private-isolation-rehearsal", "owner": "repository-administrator", "reason": "Protected controller, independent exact-revision approval, network/filesystem isolation and cancellation cleanup require provisioning and witnessed rehearsal."}
-  ]
+  "requiredGaps": []
 }

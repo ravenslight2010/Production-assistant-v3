@@ -54,7 +54,7 @@ test("artifact collection preserves duplicate same-named lane reports", () => {
 test("security checks inspect the exact SARIF upload and block a high finding", async () => {
   const contract = JSON.parse(readFileSync(new URL("../readiness/contract.json", import.meta.url)));
   const context = { repository: contract.repository, commit: "a".repeat(40), run: "1", attempt: "2" };
-  const env = { GITHUB_TOKEN: "synthetic", READINESS_CODEQL_RESULT: "success",
+  const env = { GITHUB_TOKEN: "synthetic", READINESS_SECRET_SCAN_TOKEN: "synthetic-alerts", READINESS_CODEQL_RESULT: "success",
     READINESS_SARIF_ID: "upload-opaque", READINESS_GITLEAKS_RESULT: "success" };
   const fetchImpl = async (url, options) => ({ ok: true, json: async () => {
     if (url.includes("/sarifs/")) return { processing_status: "complete", analyses_url: `https://api.github.com/repos/${contract.repository}/code-scanning/analyses?sarif_id=upload-opaque` };
@@ -78,7 +78,7 @@ test("security checks inspect the exact SARIF upload and block a high finding", 
 test("security accepts the established category only for the exact candidate upload", async () => {
   const contract = JSON.parse(readFileSync(new URL("../readiness/contract.json", import.meta.url)));
   const context = { repository: contract.repository, commit: "a".repeat(40), run: "1", attempt: "2" };
-  const env = { GITHUB_TOKEN: "synthetic", READINESS_CODEQL_RESULT: "success",
+  const env = { GITHUB_TOKEN: "synthetic", READINESS_SECRET_SCAN_TOKEN: "synthetic-alerts", READINESS_CODEQL_RESULT: "success",
     READINESS_SARIF_ID: "upload-opaque", READINESS_GITLEAKS_RESULT: "success" };
   for (const [override, expected, expectedExports] of [
     [{}, "PASS", 1],
@@ -89,6 +89,8 @@ test("security accepts the established category only for the exact candidate upl
     let exports = 0;
     const fetchImpl = async (url, options) => ({ ok: true, json: async () => {
       const request = new URL(url);
+      assert.equal(options.headers.Authorization, `Bearer ${request.pathname.includes("/secret-scanning/")
+        ? env.READINESS_SECRET_SCAN_TOKEN : env.GITHUB_TOKEN}`);
       if (request.pathname.endsWith("/sarifs/upload-opaque")) return {
         processing_status: "complete",
         analyses_url: `https://api.github.com/repos/${contract.repository}/code-scanning/analyses?sarif_id=upload-opaque`,
@@ -117,4 +119,37 @@ test("security accepts the established category only for the exact candidate upl
     return [];
   } });
   assert.equal((await inspectHostedSecurity(contract, context, { env, fetchImpl: missingDriverFetch })).status, "BLOCKED");
+});
+test("secret scanning requires its own credential and never silently falls back to the workflow token", async () => {
+  const contract = JSON.parse(readFileSync(new URL("../readiness/contract.json", import.meta.url)));
+  const context = { repository: contract.repository, commit: "a".repeat(40), run: "1", attempt: "1" };
+  const env = { GITHUB_TOKEN: "synthetic-codeql", READINESS_CODEQL_RESULT: "success",
+    READINESS_GITLEAKS_RESULT: "success", READINESS_SARIF_ID: "opaque-upload" };
+  let secretCalls = 0;
+  const fetchImpl = async (url, options) => {
+    let body;
+    if (url.includes("/secret-scanning/")) {
+      secretCalls++;
+      assert.equal(options.headers.Authorization, "Bearer synthetic-alerts");
+      return { ok: false };
+    }
+    assert.equal(options.headers.Authorization, "Bearer synthetic-codeql");
+    if (url.includes("/sarifs/")) body = { processing_status: "complete",
+      analyses_url: `https://api.github.com/repos/${contract.repository}/code-scanning/analyses?sarif_id=opaque-upload` };
+    else if (url.includes("/analyses?")) body = [{ id: 1, commit_sha: context.commit, category: ".github/workflows/codeql.yml:analyze",
+      tool: { name: "CodeQL" }, results_count: 0 }];
+    else body = { runs: [{ tool: { driver: { name: "CodeQL" } }, results: [] }] };
+    return { ok: true, json: async () => body };
+  };
+  const absent = await inspectHostedSecurity(contract, context, { env, fetchImpl });
+  assert.equal(absent.status, "BLOCKED");
+  assert.equal(absent.reason, "secret-scanning-authorization-missing");
+  assert.equal(secretCalls, 0);
+  const denied = await inspectHostedSecurity(contract, context, {
+    env: { ...env, READINESS_SECRET_SCAN_TOKEN: "synthetic-alerts" }, fetchImpl,
+  });
+  assert.equal(denied.status, "BLOCKED");
+  assert.equal(denied.reason, "secret-scanning-evidence-unavailable");
+  assert.equal(secretCalls, 1);
+  assert.ok(!JSON.stringify(denied).includes("synthetic-alerts"));
 });
