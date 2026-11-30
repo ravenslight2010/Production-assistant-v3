@@ -45,10 +45,20 @@ const floorExampleSources = [
 // is substituted into that example.
 test("pins current non-schedule workbook versions used by the floor examples", privateSourceCorpusTestOptions(), () => {
   const corpusRoot = requirePrivateSourceCorpus();
+  let missing = 0;
+  let hashMismatch = 0;
   for (const source of floorExampleSources) {
-    const workbook = readFileSync(path.join(corpusRoot, source.path));
-    const sha256 = createHash("sha256").update(workbook).digest("hex");
-    assert.equal(sha256, source.sha256, `${source.path} changed; re-review its cited cells`);
+    try {
+      const workbook = readFileSync(path.join(corpusRoot, source.path));
+      const sha256 = createHash("sha256").update(workbook).digest("hex");
+      if (sha256 !== source.sha256) hashMismatch += 1;
+    } catch {
+      missing += 1;
+    }
+  }
+  if (missing || hashMismatch) {
+    console.log(`READINESS_PRIVATE_DIAG:floor-pins:missing=${missing},hash=${hashMismatch}`);
+    assert.fail("Private floor-example pins need review; see bounded aggregate counts");
   }
 });
 

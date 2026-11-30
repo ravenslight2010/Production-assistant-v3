@@ -74,7 +74,7 @@ export function relevantChanges(changes, registry) {
   for (const change of changes) {
     if (TEST_FILE.test(change.path) || change.path.startsWith("readiness/impacts/")) continue;
     // Markdown/assets alone do not require a behavior declaration. CI and config do.
-    if (!/\.(?:mjs|js|ts|tsx|mts|sql|sh|json|ya?ml)$/u.test(change.path)
+    if (!/\.(?:mjs|js|ts|tsx|mts|sql|sh|json|ya?ml|css)$/u.test(change.path)
       && ![".nvmrc", ".npmrc", ".gitignore", "pnpm-lock.yaml"].includes(change.path)) continue;
     const capability = registry.capabilities.find((c) => c.sources.some((p) => matches(p, change.path)));
     const id = capability?.id || "unmapped";

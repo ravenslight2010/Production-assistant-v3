@@ -45,6 +45,28 @@ test("unrelated test edits, timestamps and unknown invariants do not satisfy tra
   assert.ok(impactProblems(f).includes("invalid-impact:api"));
   assert.deepEqual(impactProblems({ ...f, changes: [{ path: "docs/readme.md", content: "changed" }] }), []);
 });
+test("CSS changes are included in client coverage impact checks", () => {
+  const client = {
+    groups: { e2e: ["schedule.browser.test.mjs"] },
+    capabilities: [{
+      id: "client", owner: "client-maintainer", sources: ["client/**", "e2e/**"],
+      groups: ["e2e"], invariants: ["accessible-keyboard"], lanes: ["public"], state: "covered",
+    }],
+  };
+  const changes = [{ path: "client/src/index.css", content: "safe-css-digest" }];
+  const declaration = {
+    version: "v3-impact/1", base: "base",
+    entries: [{
+      capability: "client", sourceDigest: impactDigest(changes), invariants: ["accessible-keyboard"],
+      tests: ["e2e/schedule.browser.test.mjs"], mode: "existing-coverage",
+      explanation: "The existing schedule browser journey checks accessible contrast and keyboard use.",
+    }],
+  };
+  assert.deepEqual(impactProblems({ registry: client, changes, declaration, base: "base", requireIndependentReview: false }), []);
+  assert.ok(impactProblems({
+    registry: client, changes, declaration: null, base: "base", requireIndependentReview: false,
+  }).includes("missing-or-stale-impact"));
+});
 test("patterns respect directory boundaries and nested matching", () => {
   assert.equal(matches("core/*import*", "core/source-workbook-import.mjs"), true);
   assert.equal(matches("client/**", "client/src/views/Run.tsx"), true);
