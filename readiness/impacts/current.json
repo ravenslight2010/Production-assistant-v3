@@ -1,10 +1,10 @@
 {
   "version": "v3-impact/1",
-  "base": "d87a9b784fd7e9246e1db474effc8a2c25975be8",
+  "base": "3c2a7d8d08c7295674e1e9e93b01d388793965fa",
   "entries": [
     {
       "capability": "readiness",
-      "sourceDigest": "58fb86cde0ea803e557f2242c09aa4bd00323c9f65a58555bd9af212176f8913",
+      "sourceDigest": "8d1624ae70f97b9760fb68fc45daa88ac0c73ad467655855f1c377a0ef2e5ef1",
       "invariants": [
         "fail-closed",
         "coverage-traceability"
@@ -13,7 +13,7 @@
         "scripts/readiness-workflows.test.mjs"
       ],
       "mode": "extended",
-      "explanation": "A default-branch workflow now listens for successful auto-merge runs, verifies the associated PR is merged, and dispatches full main readiness for its exact merge SHA. Regression assertions require the main-only workflow_dispatch path and reject a broader pull_request_target trigger."
+      "explanation": "A default-branch workflow now listens for successful auto-merge runs, resolves the associated PR from the upstream commit SHA, verifies it merged into main, and dispatches readiness for the exact merge SHA. Regression assertions cover this path and reject pull_request_target."
     }
   ]
 }
