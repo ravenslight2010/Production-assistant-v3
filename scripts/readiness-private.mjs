@@ -23,6 +23,13 @@ export function privateCounts(output) {
   return { passed: count("pass"), failed: count("fail"), skipped: count("skipped") };
 }
 
+function privateFailureSuites(output, contract) {
+  const failedLines = String(output).split(/\r?\n/u)
+    .filter((line) => /^not ok \d+ - /u.test(line));
+  return contract.publicPrivateCorpusSkips.flatMap((title, index) =>
+    failedLines.some((line) => line.includes(title)) ? [index + 1] : []);
+}
+
 // This host wrapper never prints private diagnostics. Tested code runs only
 // inside the credential-free sandbox. It grants no independent human approval.
 export async function privateQualification(contract, context, {
@@ -70,7 +77,11 @@ export async function privateQualification(contract, context, {
     }
     if (counts.skipped) { result.reason = "private-required-tests-not-executed"; return result; }
     if (command.exit !== 0 || counts.failed) {
-      result.status = "FAIL"; result.reason = "private-workbook-assertions-failed";
+      result.status = "FAIL";
+      const failedSuites = privateFailureSuites(command.output, contract);
+      result.reason = failedSuites.length
+        ? `private-workbook-assertions-failed-suite-${failedSuites.join("-suite-")}`
+        : "private-workbook-assertions-failed";
     } else if (counts.passed !== config.expectedTests) {
       result.reason = "private-required-tests-not-executed"; return result;
     } else { result.status = "PASS"; result.reason = "private-workbooks-passed"; }

@@ -1,10 +1,10 @@
 {
   "version": "v3-impact/1",
-  "base": "d8070752f2716fe4863bdb7422f09ab6d2b70286",
+  "base": "f5bb75b082db0ee1c93e00281f8eb54ff03d0b73",
   "entries": [
     {
       "capability": "readiness",
-      "sourceDigest": "c009e01e7a907a312109c093bb5b057bd5734b0781f484a59953bb13808eeec0",
+      "sourceDigest": "6999a37343560b91e8ac6da16c2997d818336ef46ad1461f3afb0dfde90b11a3",
       "invariants": [
         "exact-revision",
         "fail-closed",
@@ -18,7 +18,7 @@
         "scripts/readiness-workflows.test.mjs"
       ],
       "mode": "extended",
-      "explanation": "The owner approved real private corpus execution in automatic GitHub-hosted jobs, replacing the external controller and per-run approval. Tests enforce trusted main ancestry, private repository visibility, safe paths, pinned input hashes, six actual private tests without skips, credential-free read-only network-isolated execution, bounded output, cancellation cleanup and sanitized failures. Evidence rejects mismatched source/input/run identities and false independent approval. Separate scoped secret-alert credentials remain required; missing approved expectations, authorization or isolation still block rather than becoming a pass."
+      "explanation": "Failures now identify only a numbered, allowlisted private suite, never its title or workbook details. A regression confirms diagnostics omit synthetic customer data while preserving fail-closed status and the existing private-input and isolation checks."
     }
   ]
 }
