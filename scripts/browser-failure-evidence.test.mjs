@@ -54,6 +54,7 @@ async function writeFakePnpm(binDirectory) {
     executable,
     `#!/usr/bin/env bash
 set -euo pipefail
+printf '%s\\n' "$*" > "$FAKE_BROWSER_COMMAND_LOG"
 mkdir -p "$V3_BROWSER_FAILURE_EVIDENCE_DIR/traces" test-results/qc-visual "$V3_BROWSER_TEMP_SCREENSHOTS_DIR"
 printf 'generated trace' > "$V3_BROWSER_FAILURE_EVIDENCE_DIR/traces/$BROWSER_ENGINE-123-001.zip"
 printf 'unrelated trace note' > "$V3_BROWSER_FAILURE_EVIDENCE_DIR/traces/unrelated.txt"
@@ -77,6 +78,7 @@ async function runEvidenceCollector(t, { status, engine = "webkit" }) {
   const projectDirectory = join(directory, "project");
   const binDirectory = join(directory, "bin");
   const screenshotDirectory = join(directory, "temp-screenshots");
+  const commandLogPath = join(projectDirectory, "pnpm-command.txt");
   await mkdir(projectDirectory, { recursive: true });
   await mkdir(binDirectory, { recursive: true });
   await mkdir(screenshotDirectory, { recursive: true });
@@ -91,11 +93,13 @@ async function runEvidenceCollector(t, { status, engine = "webkit" }) {
       ...process.env,
       PATH: `${binDirectory}:${process.env.PATH}`,
       V3_BROWSER_TEMP_SCREENSHOTS_DIR: screenshotDirectory,
+      FAKE_BROWSER_COMMAND_LOG: commandLogPath,
       FAKE_BROWSER_STATUS: String(status),
     },
   });
   return {
     directory: projectDirectory,
+    browserCommand: await readFile(commandLogPath, "utf8"),
     evidenceDirectory: join(projectDirectory, "test-results/browser-failure", engine),
     screenshotDirectory,
     result,
@@ -159,6 +163,13 @@ test("failed collector retains logs, traces, and screenshots but excludes unrela
   assert.ok(files.every((path) => !/\.(xlsx|txt)$/.test(path)));
   assert.match(await readFile(join(evidenceDirectory, "test.log"), "utf8"), /synthetic browser test log/);
   assert.deepEqual(await readdir(screenshotDirectory), ["other.txt"]);
+});
+
+test("WebKit uses its serialized test command while other engines keep the default", async (t) => {
+  const webkit = await runEvidenceCollector(t, { status: 1, engine: "webkit" });
+  assert.equal(webkit.browserCommand.trim(), "test:browser:webkit");
+  const chromium = await runEvidenceCollector(t, { status: 0, engine: "chromium" });
+  assert.equal(chromium.browserCommand.trim(), "test:browser");
 });
 
 test("passing collector removes traces and screenshot diagnostics", async (t) => {
