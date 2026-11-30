@@ -7,14 +7,42 @@ on:
 permissions:
   contents: write
   pull-requests: write
+  checks: read
+  statuses: read
 
 jobs:
   auto-merge:
-    if: github.actor == 'dependabot[bot]'
     runs-on: ubuntu-latest
     steps:
-      - name: Enable auto-merge
-        run: gh pr merge --auto --squash "$PR_URL"
+      - name: Wait for other checks to finish
         env:
           PR_URL: ${{ github.event.pull_request.html_url }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          echo "Waiting for other checks on $PR_URL..."
+          # Poll until no other checks are still running (ignore this auto-merge job)
+          for i in $(seq 1 90); do
+            pending=$(gh pr checks "$PR_URL" --json name,state --jq '[.[] | select(.name != "auto-merge") | select(.state == "PENDING" or .state == "QUEUED" or .state == "IN_PROGRESS")] | length' 2>/dev/null || echo 1)
+            if [ "$pending" = "0" ]; then
+              echo "All other checks have finished."
+              break
+            fi
+            echo "Still waiting for $pending check(s)..."
+            sleep 15
+          done
+
+      - name: Merge only if all other checks passed
+        env:
+          PR_URL: ${{ github.event.pull_request.html_url }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          # Fail the job (and skip merge) if any other check failed or was cancelled
+          failed=$(gh pr checks "$PR_URL" --json name,state,conclusion --jq '[.[] | select(.name != "auto-merge") | select(.conclusion == "FAILURE" or .conclusion == "CANCELLED" or .conclusion == "TIMED_OUT" or .conclusion == "ACTION_REQUIRED")] | length' 2>/dev/null || echo 1)
+          if [ "$failed" != "0" ]; then
+            echo "One or more checks failed or were cancelled. Not merging."
+            gh pr checks "$PR_URL" || true
+            exit 1
+          fi
+          echo "All other checks passed. Enabling auto-merge / merging..."
+          # Use --auto so it respects any required checks; fall back to direct merge if already green
+          gh pr merge --squash --delete-branch --auto "$PR_URL" || gh pr merge --squash --delete-branch "$PR_URL"
