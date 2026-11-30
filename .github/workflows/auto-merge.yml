@@ -36,9 +36,9 @@ jobs:
           PR_URL: ${{ github.event.pull_request.html_url }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          # gh exits nonzero for some non-failing conclusions (for example skipped
-          # advisory checks). Preserve its JSON output and classify conclusions.
-          checks_json="$(gh pr checks "$PR_URL" --json name,state,conclusion 2>/dev/null || true)"
+          # gh exits nonzero for some non-failing states (for example skipped
+          # advisory checks). Preserve its JSON output and classify states.
+          checks_json="$(gh pr checks "$PR_URL" --json name,state 2>/dev/null || true)"
           if ! CHECKS_JSON="$checks_json" node --input-type=module <<'CHECKS'
           let checks;
           try {
@@ -66,8 +66,8 @@ jobs:
 
           const nonBlockingConclusions = new Set(["success", "skipped", "neutral"]);
           const blockingChecks = otherChecks.filter((check) => {
-            const conclusion = String(check.conclusion ?? check.state ?? "").toLowerCase();
-            return !nonBlockingConclusions.has(conclusion);
+            const state = String(check.state ?? "").toLowerCase();
+            return !nonBlockingConclusions.has(state);
           });
 
           if (blockingChecks.length > 0) {

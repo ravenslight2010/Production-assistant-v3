@@ -17,14 +17,14 @@ const runAutoMergeEvaluator = (checksJson) =>
 
 test("auto-merge accepts skipped advisory checks but ignores its own pending check", () => {
   const workflow = read("auto-merge");
-  assert.match(workflow, /gh pr checks "\$PR_URL" --json name,state,conclusion 2>\/dev\/null \|\| true/u);
-  assert.doesNotMatch(workflow, /--json name,state,conclusion[^\n]*\|\| echo 1/u);
+  assert.match(workflow, /gh pr checks "\$PR_URL" --json name,state 2>\/dev\/null \|\| true/u);
+  assert.doesNotMatch(workflow, /gh pr checks "\$PR_URL" --json name,state,conclusion/u);
 
   const result = runAutoMergeEvaluator(
     JSON.stringify([
-      { name: "test", state: "SUCCESS", conclusion: "success" },
-      { name: "CodeRabbit", state: "SKIPPED", conclusion: "skipped" },
-      { name: "auto-merge", state: "IN_PROGRESS", conclusion: null },
+      { name: "test", state: "SUCCESS" },
+      { name: "CodeRabbit", state: "SKIPPED" },
+      { name: "auto-merge", state: "IN_PROGRESS" },
     ]),
   );
   assert.equal(result.status, 0, result.stderr);
@@ -34,18 +34,18 @@ test("auto-merge blocks failed, incomplete, and unknown check results", () => {
   for (const conclusion of ["failure", "cancelled", "timed_out", "action_required", "stale", "startup_failure"]) {
     const result = runAutoMergeEvaluator(
       JSON.stringify([
-        { name: "test", state: "SUCCESS", conclusion: "success" },
-        { name: "other-check", state: "COMPLETED", conclusion },
+        { name: "test", state: "SUCCESS" },
+        { name: "other-check", state: conclusion.toUpperCase() },
       ]),
     );
     assert.notEqual(result.status, 0, `${conclusion} must block merging`);
   }
 
   for (const check of [
-    { name: "incomplete-check", state: "IN_PROGRESS", conclusion: null },
-    { name: "unknown-check", state: "COMPLETED", conclusion: "unknown" },
+    { name: "incomplete-check", state: "IN_PROGRESS" },
+    { name: "unknown-check", state: "UNKNOWN" },
   ]) {
-    const result = runAutoMergeEvaluator(JSON.stringify([{ name: "test", conclusion: "success" }, check]));
+    const result = runAutoMergeEvaluator(JSON.stringify([{ name: "test", state: "SUCCESS" }, check]));
     assert.notEqual(result.status, 0, `${check.name} must block merging`);
   }
 });
@@ -54,8 +54,8 @@ test("auto-merge fails closed on invalid, empty, or self-only check results", ()
   for (const checksJson of [
     "not-json",
     "[]",
-    JSON.stringify([{ name: "auto-merge", state: "IN_PROGRESS", conclusion: null }]),
-    JSON.stringify([{ state: "SUCCESS", conclusion: "success" }]),
+    JSON.stringify([{ name: "auto-merge", state: "IN_PROGRESS" }]),
+    JSON.stringify([{ state: "SUCCESS" }]),
   ]) {
     const result = runAutoMergeEvaluator(checksJson);
     assert.notEqual(result.status, 0, `${checksJson} must block merging`);
