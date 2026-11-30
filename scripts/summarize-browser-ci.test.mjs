@@ -133,6 +133,7 @@ test("timing records keep normalized browser outcomes and numeric durations", ()
 test("mobile summary compares only its browser lane against that lane's records", () => {
   const summary = renderMobileBrowserSummary(
     {
+      TIMING_WORKFLOW_FILE: "safari-ios.yml",
       WEBKIT_RESULT: "success",
       WEBKIT_SUITE_SECONDS: "31.2",
       WEBKIT_JOB_SECONDS: "104",
@@ -147,7 +148,7 @@ test("mobile summary compares only its browser lane against that lane's records"
     ],
   );
 
-  assert.match(summary, /Safari iOS \(WebKit\) browser test timings/);
+  assert.match(summary, /WebKit mobile viewport browser test timings/);
   assert.match(summary, /\| WebKit \| 31\.2s \| 20s \(1 runs\) \| \+56% slower \| 104s \| 80s \(1 runs\) \| \+30% slower \|/);
   assert.doesNotMatch(summary, /\| Chromium \|/);
   assert.doesNotMatch(summary, /\| Firefox \|/);
@@ -192,7 +193,7 @@ test("history lookup only considers completed pushes to main", async () => {
       GITHUB_RUN_ID: "999",
       GITHUB_API_URL: "https://api.github.com",
       TIMING_WORKFLOW_FILE: "safari-ios.yml",
-      TIMING_ARTIFACT_PREFIX: "mobile-safari-ios-timing",
+      TIMING_ARTIFACT_PREFIX: "webkit-mobile-timing",
     },
     async (url) => {
       requestedUrls.push(String(url));

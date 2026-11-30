@@ -117,8 +117,10 @@ test("all public matrix members execute independently and retain exact-attempt e
   assert.match(publicWorkflow, /runs-on: ubuntu-latest/u);
   assert.doesNotMatch(publicWorkflow, /macos-latest/u);
   const safariIOS = read("safari-ios");
+  assert.match(safariIOS, /name: WebKit mobile viewports/u);
   assert.match(safariIOS, /pull_request:/u);
-  assert.match(safariIOS, /runs-on: macos-latest/u);
+  assert.match(safariIOS, /runs-on: ubuntu-latest/u);
+  assert.doesNotMatch(safariIOS, /macos-latest/u);
   assert.match(safariIOS, /run-browser-ci\.mjs webkit/u);
   assert.match(publicWorkflow, /include-hidden-files: true/u);
   assert.match(publicWorkflow, /github.event_name != 'pull_request' && secrets.GITHUB_TOKEN/u);

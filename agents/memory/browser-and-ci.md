@@ -30,7 +30,7 @@ Procedure: [Run browser tests](../skills/run-browser-tests.md).
 | Workflow | Blocking evidence |
 | --- | --- |
 | `Test` | Syntax, generated API parity, typecheck, unit tests, Chromium/WebKit/Firefox browser suites, real-Postgres tests, no-AI and research guards |
-| `Safari iOS` | WebKit with emulated iPhone/iPad viewports on macOS |
+| `WebKit mobile viewports` | WebKit mobile viewport emulation on Ubuntu |
 | `Android Chrome` | Chromium mobile viewport emulation |
 | `PWA checks` | Built manifest and service-worker presence |
 | `CodeQL` | Static analysis according to its workflow triggers |
@@ -40,9 +40,9 @@ The stable required `test` job fails unless unit/API/database checks, all three
 browser engines, and that audit all succeed. Direct pushes to `main` are blocked;
 open a pull request and wait for its required checks before merge.
 
-The full WebKit behavioral matrix uses GitHub-hosted Ubuntu. The separate
-`Safari iOS` workflow keeps WebKit iPhone/iPad viewport coverage on
-`macos-latest` for pull requests. `Repair` runs only for a failed pull-request
+The full WebKit behavioral matrix and separate phone/tablet viewport checks use
+GitHub-hosted Ubuntu; the latter is WebKit viewport emulation, not physical iOS
+Safari evidence. `Repair` runs only for a failed pull-request
 `Test` workflow, so a skip after a successful push is expected. The automatic
 readiness matrix has a hosted Windows lane; the separate Windows 10/11 workflows
 are manual-dispatch jobs on `windows-latest`, not self-hosted runners. None of
@@ -107,10 +107,11 @@ screen-reader and visual-contrast qualification remain unrun.
   steps, while the same merged source passed the PR WebKit lane in 373 seconds.
   The readiness report correctly marked WebKit evidence missing and the stable
   test check abandoned. The full behavior matrix now uses Ubuntu-hosted WebKit;
-  the separate macOS Safari iPhone/iPad workflow remains in place.
+  the separate WebKit mobile viewport workflow also uses Ubuntu.
   **Why:** The macOS job was never assigned a runner before it was cancelled;
   changing the test assertion or treating missing evidence as success would hide
-  an infrastructure gap.
+  an infrastructure gap. Repeated checks using the same WebKit harness should
+  not depend on separate macOS runner capacity.
   **How to apply:** For a cancelled hosted job, inspect `runner_id`, runner name
   and steps before debugging browser assertions. Keep required evidence
   fail-closed, and route engine coverage to an available hosted runner.
