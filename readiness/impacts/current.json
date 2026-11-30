@@ -1,10 +1,10 @@
 {
   "version": "v3-impact/1",
-  "base": "772f7ab829720e6cd7083f091b2219f0e55d9c2d",
+  "base": "d87a9b784fd7e9246e1db474effc8a2c25975be8",
   "entries": [
     {
       "capability": "readiness",
-      "sourceDigest": "ab60b24a25883ada39859a321ce1293be6dec9f79b9f0f88b25d8e63b91eacf6",
+      "sourceDigest": "58fb86cde0ea803e557f2242c09aa4bd00323c9f65a58555bd9af212176f8913",
       "invariants": [
         "fail-closed",
         "coverage-traceability"
@@ -13,7 +13,7 @@
         "scripts/readiness-workflows.test.mjs"
       ],
       "mode": "extended",
-      "explanation": "The required WebKit behavior lane now uses Ubuntu to avoid macOS runner-assignment failures, while the separate macOS Safari iPhone/iPad workflow remains covered. The auto-merge regression test proves skipped optional checks do not mask failures and malformed, empty, failed, cancelled, or pending check evidence still blocks merging."
+      "explanation": "A default-branch workflow now listens for successful auto-merge runs, verifies the associated PR is merged, and dispatches full main readiness for its exact merge SHA. Regression assertions require the main-only workflow_dispatch path and reject a broader pull_request_target trigger."
     }
   ]
 }

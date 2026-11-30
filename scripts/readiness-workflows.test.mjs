@@ -62,6 +62,19 @@ test("auto-merge fails closed on invalid, empty, or self-only check results", ()
   }
 });
 
+test("successful auto-merges dispatch exact main readiness from a default-branch workflow", () => {
+  const workflow = read("dispatch-main-readiness");
+  assert.match(workflow, /workflow_run:\s*\n\s+workflows: \["Auto-merge"\]\s*\n\s+types: \[completed\]/u);
+  assert.match(workflow, /github\.event\.workflow_run\.conclusion == 'success'/u);
+  assert.match(workflow, /github\.event\.workflow_run\.pull_requests\[0\]\.base\.ref == 'main'/u);
+  assert.match(workflow, /PR_NUMBER: \$\{\{ github\.event\.workflow_run\.pull_requests\[0\]\.number \}\}/u);
+  assert.match(workflow, /if \(!pr\.merged_at \|\| !\/\^\[a-f0-9\]\{40\}\$\/\.test\(pr\.merge_commit_sha \?\? ""\)\)/u);
+  assert.match(workflow, /gh workflow run readiness\.yml --ref main -f revision="\$merge_sha"/u);
+  assert.match(workflow, /^\s+actions: write$/mu);
+  assert.doesNotMatch(workflow, /pull_request_target/u);
+  assert.doesNotMatch(read("auto-merge"), /^\s+actions: write$/mu);
+});
+
 test("main always requests full readiness without path filtering or cancelling older commits", () => {
   const main = read("readiness");
   assert.match(main, /push:\s*\n\s+branches: \[main\]/u);
