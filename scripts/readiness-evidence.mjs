@@ -1,5 +1,6 @@
-import { createHash, createPublicKey, verify } from "node:crypto";
+import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
+import { validPrivateConfiguration } from "./readiness-private-inputs.mjs";
 
 export const STATES = ["PASS", "FAIL", "BLOCKED"];
 export const REQUIRED_COMMANDS = {
@@ -9,7 +10,7 @@ export const REQUIRED_COMMANDS = {
   windows: ["build", "browser"], dependencies: ["production-audit"],
   "static-security": ["codeql-findings", "secret-findings", "gitleaks"],
   coverage: ["coverage-inventory", "coverage-impact", "readiness-contract-tests"],
-  "private-workbooks": ["protected-controller"],
+  "private-workbooks": ["private-isolation", "private-inputs", "private-corpus-tests"],
 };
 const SHA = /^[a-f0-9]{40}$/u;
 const DIGEST = /^[a-f0-9]{64}$/u;
@@ -46,31 +47,27 @@ export function envelope(contract, context, lane, now = Date.now()) {
   };
 }
 
-// The only private evidence accepted is an exact, signed, non-identifying envelope.
-// The controller, not repository code, must own the signing key and isolate tests.
+// Evidence is scoped to this GitHub Actions run/attempt, not independent approval.
+// The workflow downloads only its own allowlisted artifacts; no remote signer.
 export function verifyPrivateReceipt(receipt, contract, context, now = Date.now()) {
   try {
-    if (!contract.privateController.enabled || !contract.privateController.publicKey) return false;
-    if (!exactKeys(receipt, ["payload", "signature"])) return false;
-    const p = receipt.payload;
-    const keys = ["schema", "repository", "commit", "tree", "lock", "run", "attempt", "contract",
-      "status", "qualification", "corpusVersion", "expectationsVersion", "approved", "expires",
+    const config = contract.privateWorkbooks;
+    if (!validPrivateConfiguration(config)) return false;
+    const p = receipt;
+    const keys = ["schema", "assurance", "repository", "commit", "tree", "lock", "run", "attempt", "contract",
+      "status", "fixtureRevision", "manifestDigest", "expectationsDigest",
       "passed", "failed", "skipped"];
-    if (!exactKeys(p, keys) || p.schema !== "v3-private-receipt/1") return false;
+    if (!exactKeys(p, keys) || p.schema !== "v3-private-hosted/1"
+      || p.assurance !== "github-hosted-automatic") return false;
     for (const key of ["repository", "commit", "tree", "lock", "run", "attempt"]) {
       if (p[key] !== context[key]) return false;
     }
-    if (p.contract !== contract.version || !STATES.includes(p.status)) return false;
-    if (!Number.isSafeInteger(p.expires) || p.expires < now || p.expires > now + 3_600_000) return false;
-    if (p.approved !== true || ![p.qualification, p.corpusVersion, p.expectationsVersion]
-      .every((v) => typeof v === "string" && /^[a-zA-Z0-9-]{8,80}$/u.test(v))) return false;
+    if (p.contract !== contract.version || !["PASS", "FAIL"].includes(p.status)) return false;
+    if (p.fixtureRevision !== config.revision || p.manifestDigest !== config.manifestDigest
+      || p.expectationsDigest !== config.expectationsDigest) return false;
     if (![p.passed, p.failed, p.skipped].every((v) => Number.isSafeInteger(v) && v >= 0 && v <= 1_000_000)) return false;
-    if (p.status === "PASS" && (p.passed === 0 || p.failed !== 0 || p.skipped !== 0)) return false;
-    const key = createPublicKey(contract.privateController.publicKey);
-    if (key.asymmetricKeyType !== "ed25519") return false;
-    return typeof receipt.signature === "string"
-      && /^[A-Za-z0-9+/]{86}==$/u.test(receipt.signature)
-      && verify(null, Buffer.from(JSON.stringify(p)), key, Buffer.from(receipt.signature, "base64"));
+    if (p.status === "PASS" && (p.passed !== config.expectedTests || p.failed !== 0 || p.skipped !== 0)) return false;
+    return true;
   } catch { return false; }
 }
 
@@ -99,10 +96,12 @@ export function inspectEvidence(item, contract, context, now = Date.now()) {
   if (new Set(item.tests.skipped).size !== item.tests.skipped.length
     || item.tests.skipped.some((s) => !allowedSkips.includes(s))) return "unexpected-skip";
   if (item.lane === "private-workbooks") {
-    if (!verifyPrivateReceipt(item.privateReceipt, contract, context, now)) return "private-qualification-unavailable";
-    const p = item.privateReceipt.payload;
-    if (p.status !== item.status || p.passed !== item.tests.passed || p.failed !== item.tests.failed
-      || p.skipped !== item.tests.skipped.length) return "private-count-mismatch";
+    if (item.status !== "BLOCKED" || item.privateReceipt !== null) {
+      if (!verifyPrivateReceipt(item.privateReceipt, contract, context, now)) return "private-qualification-unavailable";
+      const p = item.privateReceipt;
+      if (p.status !== item.status || p.passed !== item.tests.passed || p.failed !== item.tests.failed
+        || p.skipped !== item.tests.skipped.length) return "private-count-mismatch";
+    }
   } else if (item.privateReceipt !== null) return "unexpected-private-receipt";
   if (item.status === "PASS" && (item.commands.length === 0 || item.commands.some((c) => c.exit !== 0)
     || item.tests.failed !== 0)) return "false-pass";

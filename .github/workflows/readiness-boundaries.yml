@@ -1,0 +1,29 @@
+name: Hosted readiness boundaries
+
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  private-sandbox:
+    name: Private sandbox isolation without customer data
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+      - name: Install disposable Linux isolation runtime
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bubblewrap
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: Verify network, credentials, filesystem and cleanup boundaries
+        run: node scripts/readiness-private-sandbox.mjs --self-test

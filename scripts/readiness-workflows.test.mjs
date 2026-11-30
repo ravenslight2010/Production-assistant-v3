@@ -12,15 +12,25 @@ test("main always requests full readiness without path filtering or cancelling o
   assert.match(main, /name: V3 Production Readiness/u);
   assert.match(main, /needs: \[revision, public, codeql, static-security, private-workbooks\]\s*\n\s+if: always\(\)/u);
   assert.match(main, /Validate candidate and change base/u);
+  assert.match(main, /test "\$GITHUB_REF" = refs\/heads\/main/u);
+  assert.match(main, /git merge-base --is-ancestor "\$REQUESTED_REVISION" refs\/remotes\/origin\/main/u);
   assert.match(main, /needs.revision.outputs.commit/u);
 });
-test("private lane installs no packages and only uploads its sanitized envelope", () => {
+test("private lane uses hosted isolation after install with no external controller or raw artifacts", () => {
   const main = read("readiness");
   const privateLane = main.slice(main.indexOf("\n  private-workbooks:"), main.indexOf("\n  readiness:"));
-  assert.doesNotMatch(privateLane, /pnpm|npm install|test-results\/|attached_assets\/|secrets:/u);
-  assert.match(privateLane, /id-token: write/u);
+  assert.match(privateLane, /runs-on: ubuntu-latest/u);
+  assert.doesNotMatch(privateLane, /id-token:|environment:|controller|test-results\/|attached_assets\//u);
+  assert.ok(privateLane.indexOf("pnpm install --frozen-lockfile") < privateLane.indexOf("READINESS_CORPUS_TOKEN:"));
+  assert.match(privateLane, /apt-get install -y bubblewrap/u);
+  assert.match(privateLane, /READINESS_CORPUS_TOKEN: \$\{\{ secrets.READINESS_CORPUS_TOKEN \}\}/u);
   assert.match(privateLane, /scripts\/readiness-runner.mjs private-workbooks/u);
   assert.match(privateLane, /path: \.readiness-evidence\/private-workbooks.json/u);
+  const canaries = read("readiness-boundaries");
+  assert.match(canaries, /pull_request:/u);
+  assert.match(canaries, /readiness-private-sandbox.mjs --self-test/u);
+  assert.doesNotMatch(canaries, /secrets\.|CORPUS_TOKEN|pull_request_target|self-hosted/u);
+  assert.match(main, /READINESS_SECRET_SCAN_TOKEN: \$\{\{ secrets.READINESS_SECRET_SCAN_TOKEN \}\}/u);
 });
 test("all public matrix members execute independently and retain exact-attempt evidence", () => {
   const publicWorkflow = read("readiness-public");

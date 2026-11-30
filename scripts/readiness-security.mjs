@@ -10,18 +10,19 @@ export async function inspectHostedSecurity(contract, context, {
   result.reason = "security-evidence-unavailable";
   if (!env.GITHUB_TOKEN || env.READINESS_CODEQL_RESULT !== "success") return result;
   const base = `https://api.github.com/repos/${contract.repository}`;
-  async function get(route, accept = "application/vnd.github+json") {
+  async function get(route, accept = "application/vnd.github+json", token = env.GITHUB_TOKEN) {
     const response = await fetchImpl(base + route, {
-      headers: { Authorization: `Bearer ${env.GITHUB_TOKEN}`, Accept: accept },
+      headers: { Authorization: `Bearer ${token}`, Accept: accept },
       signal: AbortSignal.timeout(30000), redirect: "error",
     });
     if (!response.ok) throw new Error("security-api-unavailable");
     return response.json();
   }
-  async function pages(route) {
+  async function pages(route, token = env.GITHUB_TOKEN) {
     const out = [];
     for (let page = 1; page <= 100; page++) {
-      const rows = await get(`${route}${route.includes("?") ? "&" : "?"}per_page=100&page=${page}`);
+      const rows = await get(`${route}${route.includes("?") ? "&" : "?"}per_page=100&page=${page}`,
+        "application/vnd.github+json", token);
       if (!Array.isArray(rows)) throw new Error("invalid-security-response");
       out.push(...rows);
       if (rows.length < 100) return out;
@@ -63,7 +64,12 @@ export async function inspectHostedSecurity(contract, context, {
     }
     result.commands.push({ id: "codeql-findings", exit: blocking ? 1 : 0, durationMs: 0 });
     if (blocking) { result.status = "FAIL"; result.reason = "blocking-security-finding"; }
-    const secrets = await pages("/secret-scanning/alerts?state=open");
+    if (!env.READINESS_SECRET_SCAN_TOKEN) {
+      if (result.status !== "FAIL") result.reason = "secret-scanning-authorization-missing";
+      return result;
+    }
+    result.reason = result.status === "FAIL" ? result.reason : "secret-scanning-evidence-unavailable";
+    const secrets = await pages("/secret-scanning/alerts?state=open", env.READINESS_SECRET_SCAN_TOKEN);
     result.commands.push({ id: "secret-findings", exit: secrets.length ? 1 : 0, durationMs: 0 });
     if (secrets.length) { result.status = "FAIL"; result.reason = "blocking-security-finding"; }
     const leakStatus = env.READINESS_GITLEAKS_RESULT;

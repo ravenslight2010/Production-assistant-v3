@@ -3,6 +3,12 @@
 Status: approved by owner on 2026-11-29; implementation and qualification are
 incomplete until the recorded acceptance blockers are resolved.
 
+**Approved amendment:** The later
+[GitHub-hosted execution specification](2026-11-29-github-hosted-readiness-design.md)
+supersedes this document's external-controller, self-hosted private worker,
+per-revision approval and prohibition on private GitHub fixture storage.
+The real-corpus, reviewed-expectations, isolation and fail-closed requirements remain.
+
 ## Purpose and owner decisions
 
 Every push to main must run the complete automated readiness contract, including

@@ -29,17 +29,17 @@ readiness policy or its execution lanes.
    policy: validate references/digests and explanations, not another person's
    approval. `existing-reviewed` remains a compatible legacy name.
 7. Public main automation is limited to pushes/manual runs from main; unknown
-   events or refs and absent policy retain the review default. Protected private
-   execution always requires independent exact-revision approval, including its
-   trusted workflow/policy and expectations. A green public check or local flag
-   never grants it. Do not auto-regenerate baselines or
-   private expectations to hide failures.
+   events or refs and absent policy retain the review default. The owner approved
+   automatic GitHub-hosted private execution on main: no separate controller,
+   self-hosted runner or per-run reviewer. Its private fixture commit and
+   reviewed expectations remain pinned. Do not auto-regenerate baselines or
+   private expectations to hide failures, or mistake automation for independent approval.
 
 ## Verify and report
 
 Run the relevant unit/integration suites, then inventory and impact validation.
 Use the registered CI lane for the affected boundary. Public checks force
-private-corpus skips; only the protected controller can qualify private data.
+private-corpus skips; only the isolated automatic main job qualifies private data.
 
 Report the actual assessed commit, run/attempt, tested layers and remaining
 coverage gaps. Missing runners, failed scanners and unprovisioned private
@@ -47,9 +47,10 @@ qualification are BLOCKED, never a pass or certification of production.
 
 ## Protect private materials
 
-Never place a private workbook, manifest, parsed row, private path, raw failure
-message or signing key in GitHub, agent documentation, public logs or artifacts.
-Public CI receives only the signed allowlisted qualification envelope.
+Private workbooks, manifests and expectations belong only in the approved private
+fixture repository. Never copy them, parsed rows, identifying paths, raw failure
+messages or credentials into the public app repository, agent documentation,
+logs or artifacts. Public reports receive only allowlisted aggregate evidence.
 
-See [the execution design](../../docs/superpowers/specs/2026-11-29-full-main-readiness-design.md)
+See [the hosted execution amendment](../../docs/superpowers/specs/2026-11-29-github-hosted-readiness-design.md)
 for the trust boundary and administrator prerequisites.

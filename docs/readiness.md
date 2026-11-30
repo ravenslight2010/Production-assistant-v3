@@ -9,12 +9,12 @@ All reasons remain visible when failures and blockers coexist.
 
 Every main push requests the full contract. Older main runs are not cancelled
 by later pushes. Normal PRs run public coverage without private access. The
-full workflow can also be dispatched against an exact candidate commit;
-private qualification separately requires independent approval of that SHA.
+full workflow can also be dispatched from main against a commit already in
+main's history. Private qualification runs automatically in a GitHub-hosted job.
 
-The implementation deliberately starts with private qualification disabled and
-explicit administrator review/isolation gaps. It must not go green until the
-documented requirements have actual evidence. Review open static-security
+The owner approved real private workbooks in GitHub-hosted Actions, without an
+external controller, self-hosted runner or per-run reviewer. Missing approved
+inputs, credentials or sandbox isolation still block qualification. Review open static-security
 findings rather than treating successful scanner execution as clean analysis.
 
 The coverage/evidence self-check lane uses Node built-ins only, so it can run
@@ -24,8 +24,9 @@ substitutes for the separate locked-install, application or security gates.
 The owner approved automated-only public checks for ordinary PRs and main on
 2026-11-29. No second maintainer is required for public coverage validation on
 PRs, main pushes or manual runs from main. Unknown events, non-main manual runs
-and missing policy still default to review. This does not grant independent
-approval: protected workbook execution retains its separate approval requirement.
+and missing policy still default to review. Private execution is automatic on
+main only, with pinned privately stored inputs. Neither lane grants independent
+approval or operational production approval.
 
 ## Existing evidence and its limits
 
@@ -70,8 +71,7 @@ node scripts/readiness-runner.mjs report
 
 Lane execution requires a clean committed source tree. Evidence is written
 under ignored `.readiness-evidence/`. An incomplete local report is expected to
-be BLOCKED, not green. No local environment flag can assert independent review
-or manufacture private qualification.
+be BLOCKED, not green. Local calls cannot enter hosted private qualification.
 
 For change-impact validation, supply the exact change-base commit as
 `READINESS_BASE`, commit behavior/tests, then print an impact draft:
@@ -89,71 +89,61 @@ they do not assert another person's approval. Public main runs use the same
 automated validation, not a second-maintainer approval gate.
 Agents follow [the maintenance skill](../agents/skills/readiness-maintenance.md).
 Removed tests/capabilities always need a substantive retirement record;
-deleting an entry alone is not enough. Protected private qualification still
-requires independent approval. Never regenerate baselines or private expectations
+deleting an entry alone is not enough. Private corpus and expected-result pins
+require deliberate review before changing. Never regenerate baselines or private expectations
 to hide failures.
 
 ## Administrator setup checklist
 
-No infrastructure, repository settings, credentials or private data are
-provisioned automatically.
+No separate runner or controller is needed. The owner-approved amendment is
+[Automatic GitHub-hosted readiness](superpowers/specs/2026-11-29-github-hosted-readiness-design.md).
+It replaces the earlier controller and per-revision reviewer design.
 
-1. Configure required public statuses. Ordinary PRs and public main runs use automated checks and the
-   owner's merge decision, without a second-reviewer requirement. Independently
-   authorize protected qualification and its workflow/expectations/baselines.
-   The audited main ruleset requires PRs but not green checks or approvals.
-   A CODEOWNERS file alone is not enforcement; assign real authorized owners.
-2. Provide an independently managed private qualification controller with an
-   HTTPS origin and Ed25519 public verification key. Keep its private signing
-   key outside the repository and public Actions workers.
-3. Establish controller authentication using GitHub OIDC with audience
-   `v3-private-qualification`. Validate issuer, audience, repository identity,
-   immutable workflow identity, exact candidate SHA, event/ref, run/attempt and
-   token lifetime. Do not accept arbitrary repository-issued files as approval.
-4. Require an independent approver for each exact revision. A main merge does
-   not authorize private data exposure, and PR-triggered privileged checkout
-   is prohibited. Administrative review must authorize the workflow/controller
-   identity as well as the candidate.
-5. Provision disposable isolated private workers. Finish public installs/builds
-   before mounting approved read-only corpus and independently reviewed golden
-   expectations. Deny outbound network, GitHub/cloud credentials, host files,
-   public logs/artifacts/caches and persistent writable storage to tested code.
-6. Provision the private corpus, manifest and expectations outside Git and
-   public CI. Use existing private-corpus tests with required mode inside the
-   isolated worker. Preserve the existing versions/provenance; do not generate
-   goldens from the candidate being qualified.
-7. Demonstrate synthetic-canary redaction, exact-version verification,
-   cancellation cleanup, destructive-test isolation and external expiry/reaping.
-   Retain raw diagnostics only in an access-controlled private store for
-   fourteen days; never route them through public job stdout/stderr.
-8. Review the public controller configuration in the readiness contract and
-   enable it only after the isolation rehearsal is accepted. Remove a required
-   gap only with witnessed evidence and independent review.
+1. Keep the fixture repository named in `privateWorkbooks.repository` private.
+   It holds `corpus/`, `manifest.json`, and reviewed
+   `parser-expectations.json`. Never upload those files to the public app repo.
+2. Pin the fixture commit and SHA-256 identities of the manifest and expectations
+   in `readiness/contract.json`. Recover approved expected results; do not
+   generate them from the candidate simply to make qualification pass.
+3. In the application repository's **Settings → Secrets and variables →
+   Actions**, add `READINESS_CORPUS_TOKEN`: a fine-grained credential selecting
+   only the private fixture repository, with **Contents: read**. This credential
+   is never passed to the application sandbox.
+4. Add `READINESS_SECRET_SCAN_TOKEN`: a separate fine-grained credential selecting
+   only the application repository, with **Secret scanning alerts: read**.
+   Ordinary workflow-token permissions do not supply this authorization.
+   A suitably scoped GitHub App token is also valid. Never paste either
+   credential into chat, source, PR comments or public logs.
+5. The private job installs locked dependencies and bubblewrap before retrieving
+   customer data. It performs synthetic isolation canaries, verifies private
+   repository visibility and the pinned commit, retrieves only safe regular
+   fixture files, checks their approved identities, then runs the six required
+   private tests with network and credentials removed.
+6. The sandbox exposes only runtime directories, read-only core source and
+   dependencies, and read-only fixture inputs. It hides the host home and
+   credential files. The wrapper captures bounded private output in memory and
+   emits only fixed status codes and aggregate counts. Scratch data is removed
+   on failure/cancellation; the GitHub-hosted VM is disposable.
+7. `Hosted readiness boundaries` proves isolation with synthetic canaries on
+   ordinary PRs without customer data or credentials. Failure is a real failed
+   check; do not switch private execution to an unsandboxed fallback.
+8. Required branch statuses are a separate administrator control, not fabricated
+   readiness evidence. Do not change branch protections implicitly. No
+   environment approval or manual per-run reviewer is required by this design.
 
-### Controller interface
+### Hosted private evidence
 
-The public client makes `POST /qualify` with a short-lived GitHub OIDC bearer
-token and an allowlisted identity request. It waits at most 25 minutes.
-The controller owns provisioning, execution, independent approval and cleanup;
-the public client is intentionally not a sandbox or a private worker.
+`v3-private-hosted/1` records exact repository, source commit/tree/lock,
+workflow run/attempt, contract, fixture commit, input digests, status, counts,
+and assurance `github-hosted-automatic`. It is an Actions execution result, not
+an independently signed or human-approved receipt.
 
-Response is exactly `{payload, signature}`. Sign the UTF-8 `JSON.stringify`
-representation of `payload` with Ed25519 and encode the signature in base64.
-Payload keys:
-
-- `schema`: `v3-private-receipt/1`.
-- Exact `repository`, `commit`, `tree`, `lock`, `run`, `attempt`, `contract`.
-- `status`: PASS, FAIL or BLOCKED.
-- `qualification`, `corpusVersion`, `expectationsVersion`: approved opaque
-  alphanumeric/hyphen identifiers, 8–80 characters; no filenames or names.
-- `approved`: true only after independent exact-revision approval.
-- `expires`: epoch milliseconds, no more than one hour in the future.
-- `passed`, `failed`, `skipped`: bounded nonnegative integer counts.
-
-PASS requires positive passed count and zero failures/skips. Extra keys,
-unsigned data, wrong identities, expired receipts and unknown signing keys
-block. HTTP errors and response parsing failures produce generic public reason
-codes without exposing response bodies or private error messages.
+The final report consumes only its own run/attempt's allowlisted artifacts.
+PASS requires the isolation, input retrieval and test commands to succeed,
+exactly six private tests to pass, zero failures/skips, and matching pinned
+identities. Wrong identities, extra fields, stale envelopes, duplicate artifacts,
+missing counts and incomplete execution block. Missing setup retains its fixed,
+actionable public reason rather than hiding it behind a generic signature error.
 
 ## Failure handling and retention
 
@@ -187,7 +177,7 @@ SARIF may omit rule metadata; nonempty results still require resolvable rules.
 The evaluator does not select the latest green workflow or scan for a newer main
 revision. API permission denials or unavailable analyses remain BLOCKED.
 
-For a private-data incident: stop private qualification at the controller,
+For a private-data incident: disable the private workflow job and revoke its fixture credential,
 revoke its execution authorization, restrict access to affected stores, notify
 the authorized data owner, preserve access-controlled incident evidence and
 verify cleanup before re-enabling. Do not copy the incident payload into a

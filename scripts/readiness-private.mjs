@@ -1,53 +1,93 @@
-import { envelope, verifyPrivateReceipt } from "./readiness-evidence.mjs";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { envelope } from "./readiness-evidence.mjs";
+import { retrievePrivateFixtures, validPrivateConfiguration } from "./readiness-private-inputs.mjs";
+import { isolationSelfTest, runSandbox } from "./readiness-private-sandbox.mjs";
 
-// This client never receives a workbook, raw diagnostic, private path or signing
-// key. Isolation/approval happens in a separately administered controller.
+export const PRIVATE_TEST_FILES = [
+  "core/source-workbook-corpus.test.mjs", "core/workbook-capacity-import.test.mjs",
+  "core/station-workflows.test.mjs", "core/schedule-workbook-import.test.mjs",
+];
+export function privateTestArguments(contract) {
+  const escaped = contract.publicPrivateCorpusSkips.map((name) => name.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&"));
+  return ["--test", "--test-concurrency=1", "--test-reporter=tap",
+    "--test-name-pattern", `^(?:${escaped.join("|")})$`, ...PRIVATE_TEST_FILES];
+}
+export function privateCounts(output) {
+  const count = (name) => {
+    const values = [...output.matchAll(new RegExp(`^# ${name} (\\d+)\\s*$`, "gmu"))];
+    return values.length === 1 ? Number(values[0][1]) : null;
+  };
+  return { passed: count("pass"), failed: count("fail"), skipped: count("skipped") };
+}
+
+// This host wrapper never prints private diagnostics. Tested code runs only
+// inside the credential-free sandbox. It grants no independent human approval.
 export async function privateQualification(contract, context, {
-  env = process.env, fetchImpl = fetch, now = Date.now,
+  env = process.env, now = Date.now, sandbox = runSandbox, isolate = isolationSelfTest,
+  retrieve = retrievePrivateFixtures, source = process.cwd(), temporaryRoot = tmpdir(),
+  isMainAncestor = (commit) => {
+    execFileSync("git", ["merge-base", "--is-ancestor", commit, "refs/remotes/origin/main"], { stdio: "ignore" });
+    return true;
+  },
 } = {}) {
   const result = envelope(contract, context, "private-workbooks", now());
-  result.reason = "private-controller-not-provisioned";
-  const config = contract.privateController;
-  if (!config.enabled || !config.origin || !config.publicKey) return result;
-  if (env.GITHUB_ACTIONS !== "true" || !["push", "workflow_dispatch"].includes(context.event)
-    || (context.event === "push" && env.GITHUB_REF !== "refs/heads/main")) {
-    result.reason = "untrusted-private-trigger"; return result;
+  result.reason = "untrusted-private-trigger";
+  if (env.GITHUB_ACTIONS !== "true" || env.GITHUB_REF !== "refs/heads/main"
+    || context.repository !== contract.repository || env.GITHUB_REPOSITORY !== contract.repository
+    || !["push", "workflow_dispatch"].includes(context.event)) return result;
+  if (context.event === "workflow_dispatch") {
+    try { if (!isMainAncestor(context.commit)) return result; } catch { return result; }
   }
+  if (env.READINESS_PRIVATE_PREPARED === "false") {
+    result.reason = "private-preparation-failed"; return result;
+  }
+  const controller = new AbortController();
+  const cancel = () => controller.abort();
+  process.once("SIGTERM", cancel); process.once("SIGINT", cancel);
+  let root;
   try {
-    const origin = new URL(config.origin);
-    const oidc = new URL(env.ACTIONS_ID_TOKEN_REQUEST_URL);
-    if (origin.protocol !== "https:" || origin.username || origin.password || origin.pathname !== "/"
-      || origin.search || origin.hash || oidc.protocol !== "https:"
-      || !oidc.hostname.endsWith(".actions.githubusercontent.com")) throw new Error("invalid-configuration");
-    oidc.searchParams.set("audience", config.audience);
-    const identity = await fetchImpl(oidc, {
-      headers: { Authorization: `Bearer ${env.ACTIONS_ID_TOKEN_REQUEST_TOKEN}` },
-      signal: AbortSignal.timeout(30000), redirect: "error",
-    });
-    if (!identity.ok) throw new Error("identity-unavailable");
-    const token = await identity.json();
-    if (typeof token.value !== "string" || token.value.length > 16000) throw new Error("invalid-identity");
-    // A synchronous controller response is deliberately bounded. Controllers
-    // may pre-provision workers; unavailable/queued qualification stays blocked.
-    const response = await fetchImpl(new URL("/qualify", origin), {
-      method: "POST", headers: { Authorization: `Bearer ${token.value}`, "Content-Type": "application/json" },
-      body: JSON.stringify({ schema: "v3-private-request/1", ...context, contract: contract.version }),
-      signal: AbortSignal.timeout(25 * 60 * 1000), redirect: "error",
-    });
-    if (!response.ok) throw new Error("qualification-unavailable");
-    const text = await response.text();
-    if (text.length > 8192) throw new Error("oversized-receipt");
-    const receipt = JSON.parse(text);
-    if (!verifyPrivateReceipt(receipt, contract, context, now())) throw new Error("unverified-receipt");
-    result.privateReceipt = receipt;
-    result.status = receipt.payload.status;
-    result.reason = result.status === "PASS" ? "qualified" : "private-qualification-not-passed";
-    result.tests = { passed: receipt.payload.passed, failed: receipt.payload.failed, skipped: [] };
-    result.commands = [{ id: "protected-controller", exit: result.status === "PASS" ? 0 : 1, durationMs: now() - result.started }];
-  } catch {
-    // No error.message/stack or response body is safe to log at this boundary.
-    result.reason = "private-qualification-unavailable";
+    const start = now();
+    const isolated = await isolate({ signal: controller.signal });
+    result.commands.push({ id: "private-isolation", exit: isolated ? 0 : 1, durationMs: now() - start });
+    if (!isolated) { result.reason = "private-isolation-unavailable"; return result; }
+    const config = contract.privateWorkbooks;
+    if (!validPrivateConfiguration(config)) { result.reason = "private-approved-inputs-not-configured"; return result; }
+    if (!env.READINESS_CORPUS_TOKEN) { result.reason = "private-corpus-authorization-missing"; return result; }
+    root = mkdtempSync(path.join(temporaryRoot, "v3-private-inputs-"));
+    const retrievalStart = now();
+    result.reason = "private-inputs-unavailable";
+    await retrieve(config, root, { token: env.READINESS_CORPUS_TOKEN, signal: controller.signal });
+    result.commands.push({ id: "private-inputs", exit: 0, durationMs: now() - retrievalStart });
+    const command = await sandbox({ source, fixtures: root, args: privateTestArguments(contract) },
+      { signal: controller.signal });
+    result.commands.push({ id: "private-corpus-tests", exit: command.exit, durationMs: command.durationMs });
+    const counts = privateCounts(command.output);
+    if (command.blocked || controller.signal.aborted || Object.values(counts).some((n) => !Number.isSafeInteger(n) || n < 0)) {
+      result.reason = "private-execution-incomplete"; return result;
+    }
+    if (counts.skipped) { result.reason = "private-required-tests-not-executed"; return result; }
+    if (command.exit !== 0 || counts.failed) {
+      result.status = "FAIL"; result.reason = "private-workbook-assertions-failed";
+    } else if (counts.passed !== config.expectedTests) {
+      result.reason = "private-required-tests-not-executed"; return result;
+    } else { result.status = "PASS"; result.reason = "private-workbooks-passed"; }
+    result.tests = { passed: counts.passed, failed: counts.failed, skipped: [] };
+    result.privateReceipt = {
+      schema: "v3-private-hosted/1", assurance: "github-hosted-automatic",
+      repository: context.repository, commit: context.commit, tree: context.tree, lock: context.lock,
+      run: context.run, attempt: context.attempt, contract: contract.version,
+      fixtureRevision: config.revision, manifestDigest: config.manifestDigest,
+      expectationsDigest: config.expectationsDigest, status: result.status,
+      passed: counts.passed, failed: counts.failed, skipped: counts.skipped,
+    };
+  } catch { /* No raw exception, private path, test title or provider response may escape. */ }
+  finally {
+    if (root) rmSync(root, { recursive: true, force: true });
+    process.removeListener("SIGTERM", cancel); process.removeListener("SIGINT", cancel);
+    result.finished = now();
   }
-  result.finished = now();
   return result;
 }
