@@ -10,7 +10,9 @@ All reasons remain visible when failures and blockers coexist.
 Every main push requests the full contract. Older main runs are not cancelled
 by later pushes. Normal PRs run public coverage without private access. The
 full workflow can also be dispatched from main against a commit already in
-main's history. Private qualification runs automatically in a GitHub-hosted job.
+main's history. Auto-merges explicitly dispatch it for the exact merge commit:
+GitHub suppresses push-triggered workflows when a merge is made with
+`GITHUB_TOKEN`. Private qualification runs automatically in a GitHub-hosted job.
 
 The owner approved real private workbooks in GitHub-hosted Actions, without an
 external controller, self-hosted runner or per-run reviewer. Missing approved
