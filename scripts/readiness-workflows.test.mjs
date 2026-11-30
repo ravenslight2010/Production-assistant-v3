@@ -72,7 +72,7 @@ test("successful auto-merges dispatch exact main readiness from a default-branch
   assert.match(workflow, /pr\.head\?\.sha === process\.env\.UPSTREAM_SHA/u);
   assert.match(workflow, /pr\.merged_at/u);
   assert.match(workflow, /mergedMainPRs\.length !== 1/u);
-  assert.match(workflow, /gh workflow run readiness\.yml --ref main -f revision="\$merge_sha"/u);
+  assert.match(workflow, /gh workflow run readiness\.yml --repo "\$GITHUB_REPOSITORY" --ref main -f revision="\$merge_sha"/u);
   assert.match(workflow, /^\s+actions: write$/mu);
   assert.doesNotMatch(workflow, /pull_request_target/u);
   assert.doesNotMatch(read("auto-merge"), /^\s+actions: write$/mu);
