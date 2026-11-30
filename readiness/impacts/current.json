@@ -4,16 +4,17 @@
   "entries": [
     {
       "capability": "readiness",
-      "sourceDigest": "8d1624ae70f97b9760fb68fc45daa88ac0c73ad467655855f1c377a0ef2e5ef1",
+      "sourceDigest": "0e825b4b1f89601ae5babab890926d1e89412b422b096ee817afe0f7456cda44",
       "invariants": [
         "fail-closed",
         "coverage-traceability"
       ],
       "tests": [
-        "scripts/readiness-workflows.test.mjs"
+        "scripts/readiness-workflows.test.mjs",
+        "scripts/summarize-browser-ci.test.mjs"
       ],
       "mode": "extended",
-      "explanation": "A default-branch workflow now listens for successful auto-merge runs, resolves the associated PR from the upstream commit SHA, verifies it merged into main, and dispatches readiness for the exact merge SHA. Regression assertions cover this path and reject pull_request_target."
+      "explanation": "A default-branch workflow resolves successful auto-merges from their exact head SHA and dispatches readiness for the verified main merge commit. WebKit viewport emulation now runs on Ubuntu to avoid macOS runner-assignment cancellations; regression tests preserve the browser gate and timing labels."
     }
   ]
 }
