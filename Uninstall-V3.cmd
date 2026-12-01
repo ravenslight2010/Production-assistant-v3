@@ -33,8 +33,21 @@ if /I not "%CONFIRM%"=="YES" (
   exit /b 0
 )
 
-powershell -NoProfile -ExecutionPolicy RemoteSigned -File "%~dp0scripts\v3\uninstall.ps1" -InstallRoot "%ROOT%"
+echo.
+echo Downloading latest uninstaller script...
+set "SCRIPT=%TEMP%\v3-uninstall.ps1"
+powershell -NoProfile -Command ^
+  "$ErrorActionPreference='Stop';" ^
+  "Invoke-WebRequest -Uri 'https://raw.githubusercontent.com/ravenslight2010/Production-assistant-v3/main/scripts/v3/uninstall.ps1' -OutFile '%SCRIPT%' -UseBasicParsing;"
+if errorlevel 1 (
+  echo Could not download uninstall.ps1. Check internet access.
+  pause
+  exit /b 1
+)
+
+powershell -NoProfile -ExecutionPolicy RemoteSigned -File "%SCRIPT%" -InstallRoot "%ROOT%"
 set "EC=%ERRORLEVEL%"
+del "%SCRIPT%" 2>nul
 echo.
 if %EC%==0 (echo Uninstall OK) else (echo Uninstall finished with warnings - see output above)
 pause
