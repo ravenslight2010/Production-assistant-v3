@@ -2,8 +2,8 @@
 setlocal EnableExtensions
 title Get Production Assistant v3
 echo Production Assistant v3 installer/updater
-set "VERSION=85f98c8da886b2a2295640391da738bc5d66d1c2"
-set "EXPECTED=2c827564963500bbe5c2b9a0308f01734c98421dbe9940658e6e21ee05e4f457"
+set "VERSION=83cb827955de13daa0e4681648b140874c82e634"
+set "EXPECTED=49231a7f742562bde84402dc88f9f9bd3ddbedb543535f2ee4ec5d75a1d8397d"
 echo Source pin: %VERSION%
 set "ROOT=C:\runcalc\v3"
 set "SOURCE=%ROOT%\source\%VERSION%"
