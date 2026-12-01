@@ -2,11 +2,9 @@
 setlocal EnableExtensions
 title Get Production Assistant v3
 echo Production Assistant v3 installer/updater
-set "VERSION=83cb827955de13daa0e4681648b140874c82e634"
-set "EXPECTED=49231a7f742562bde84402dc88f9f9bd3ddbedb543535f2ee4ec5d75a1d8397d"
-echo Source pin: %VERSION%
+echo Source: main (latest)
 set "ROOT=C:\runcalc\v3"
-set "SOURCE=%ROOT%\source\%VERSION%"
+set "SOURCE=%ROOT%\source\main"
 
 net session >nul 2>&1
 if not %errorlevel%==0 (
@@ -29,19 +27,17 @@ if exist "%ROOT%\app\package.json" set "MODE=Updating"
 echo %MODE% Production Assistant v3...
 echo Config and secrets are kept.
 
-echo Downloading verified source %VERSION%...
+echo Downloading latest source from main...
 powershell -NoProfile -Command ^
   "$ErrorActionPreference='Stop';" ^
-  "$archive=Join-Path $env:TEMP 'v3-%VERSION%.zip';" ^
-  "Invoke-WebRequest -Uri 'https://codeload.github.com/ravenslight2010/Production-assistant-v3/zip/%VERSION%' -OutFile $archive -UseBasicParsing;" ^
-  "$actual=(Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant();" ^
-  "if ($actual -ne '%EXPECTED%') { throw 'Source SHA-256 mismatch' };" ^
+  "$archive=Join-Path $env:TEMP 'v3-main.zip';" ^
+  "Invoke-WebRequest -Uri 'https://codeload.github.com/ravenslight2010/Production-assistant-v3/zip/refs/heads/main' -OutFile $archive -UseBasicParsing;" ^
   "if (Test-Path -LiteralPath '%SOURCE%') { Remove-Item -LiteralPath '%SOURCE%' -Recurse -Force };" ^
   "$extract=Join-Path $env:TEMP ([Guid]::NewGuid().ToString());" ^
   "Expand-Archive -LiteralPath $archive -DestinationPath $extract;" ^
-  "Move-Item -LiteralPath (Join-Path $extract 'Production-assistant-v3-%VERSION%') -Destination '%SOURCE%';"
+  "Move-Item -LiteralPath (Join-Path $extract 'Production-assistant-v3-main') -Destination '%SOURCE%';"
 if errorlevel 1 (
-  echo Download or verification failed. Check internet access and try again.
+  echo Download failed. Check internet access and try again.
   pause
   exit /b 1
 )
