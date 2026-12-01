@@ -245,22 +245,41 @@ function Install-App {
 }
 
 
+function Install-Launchers {
+  Step "Launchers"
+  $srcOpen = Join-Path $PSScriptRoot "open-app.ps1"
+  $srcRun  = Join-Path $PSScriptRoot "run.ps1"
+  # Fall back to copying from the extracted source if helpers are next to this script
+  if (-not (Test-Path $srcOpen)) { $srcOpen = Join-Path $RepoRoot "scripts\v3\open-app.ps1" }
+  if (-not (Test-Path $srcRun))  { $srcRun  = Join-Path $RepoRoot "scripts\v3\run.ps1" }
+  if (Test-Path $srcOpen) { Copy-Item $srcOpen (Join-Path $InstallRoot "open-app.ps1") -Force }
+  if (Test-Path $srcRun)  { Copy-Item $srcRun  (Join-Path $InstallRoot "run.ps1") -Force }
+  # Write pin so future update checks work
+  $pinDir = Join-Path $InstallRoot "source"
+  if (-not (Test-Path $pinDir)) { New-Item -ItemType Directory -Path $pinDir -Force | Out-Null }
+  $ver = if ($env:V3_VERSION) { $env:V3_VERSION } else { "unknown" }
+  Set-Content -LiteralPath (Join-Path $pinDir "pin.txt") -Value $ver -Encoding ASCII
+  Info "Launchers installed"
+}
+
 function New-AppShortcuts {
   Step "Shortcuts"
   $shell = New-Object -ComObject WScript.Shell
-  $url = "http://localhost:5000"
-  $targets = @(
+  $ps = Join-Path $env:SystemRoot "System32\WindowsPowerShell\v1.0\powershell.exe"
+  $run = Join-Path $InstallRoot "run.ps1"
+  $args = "-NoProfile -ExecutionPolicy RemoteSigned -File `"$run`""
+  $locations = @(
     (Join-Path ([Environment]::GetFolderPath("Desktop")) "Production Assistant v3.lnk"),
     (Join-Path ([Environment]::GetFolderPath("StartMenu")) "Programs\Production Assistant v3.lnk")
   )
-  foreach ($linkPath in $targets) {
+  foreach ($linkPath in $locations) {
     $dir = Split-Path $linkPath -Parent
     if (-not (Test-Path $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
     $shortcut = $shell.CreateShortcut($linkPath)
-    $shortcut.TargetPath = "$env:SystemRoot\System32\cmd.exe"
-    $shortcut.Arguments = "/c start `"`" `"$url`""
+    $shortcut.TargetPath = $ps
+    $shortcut.Arguments = $args
     $shortcut.WorkingDirectory = $InstallRoot
-    $shortcut.Description = "Open Production Assistant v3"
+    $shortcut.Description = "Production Assistant v3"
     $shortcut.Save()
     Info "Created $linkPath"
   }
@@ -292,24 +311,6 @@ function Verify {
   Info "Node, pnpm, config, payload, and startup task verified"
 }
 
-
-function Start-App {
-  Step "Starting application"
-  try {
-    Start-ScheduledTask -TaskName "ProductionAssistantV3" -ErrorAction Stop
-    Info "Started ProductionAssistantV3 scheduled task"
-  } catch {
-    Info "Could not start scheduled task ($($_.Exception.Message)); launching start script directly"
-    $startScript = Join-Path $InstallRoot "start-v3.ps1"
-    if (Test-Path $startScript) {
-      Start-Process -FilePath "powershell.exe" -ArgumentList "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$startScript`"" -WindowStyle Hidden
-      Info "Launched start-v3.ps1"
-    } else {
-      Info "start-v3.ps1 not found; app will start at next boot"
-    }
-  }
-}
-
 # Main
 if (-not $RepoRoot) { $RepoRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot "..\..")) }
 $RepoRoot = [IO.Path]::GetFullPath($RepoRoot)
@@ -325,9 +326,9 @@ Progress "v3 Setup" 70 "Step 4 of 6" "Application"
 Install-App
 Progress "v3 Setup" 90 "Step 5 of 6" "Startup task"
 Register-StartupTask
+Install-Launchers
 New-AppShortcuts
 Progress "v3 Setup" 95 "Step 6 of 6" "Verification"
 Verify
-Start-App
 Progress-Done "v3 Setup"
-Info "Setup complete. The app is starting now and will also start at system boot."
+Info "Setup complete. The app will start automatically at system boot."
