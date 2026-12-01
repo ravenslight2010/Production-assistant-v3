@@ -49,6 +49,6 @@ if errorlevel 1 (
 powershell -NoProfile -ExecutionPolicy RemoteSigned -File "%SOURCE%\scripts\v3\setup.ps1" -RepoRoot "%SOURCE%" -InstallRoot "%ROOT%"
 set "EC=%ERRORLEVEL%"
 echo.
-if %EC%==0 (echo %MODE% OK) else (echo %MODE% FAILED - see %ROOT%\logs)
+if %EC%==0 (echo %MODE% OK - app is starting) else (echo %MODE% FAILED - see %ROOT%\logs)
 pause
 exit /b %EC%
