@@ -330,5 +330,19 @@ Install-Launchers
 New-AppShortcuts
 Progress "v3 Setup" 95 "Step 6 of 6" "Verification"
 Verify
+# Start the app and open the browser (same as clicking the shortcut)
+try {
+  Start-ScheduledTask -TaskName "ProductionAssistantV3" -ErrorAction Stop
+  Info "Started ProductionAssistantV3 scheduled task"
+} catch {
+  Info "Could not start task ($($_.Exception.Message))"
+}
+$run = Join-Path $InstallRoot "run.ps1"
+if (Test-Path $run) {
+  Start-Process -FilePath "powershell.exe" -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File `"$run`""
+  Info "Launched run.ps1 (browser should open)"
+} else {
+  Info "run.ps1 missing; open http://localhost:5000 manually"
+}
 Progress-Done "v3 Setup"
-Info "Setup complete. The app will start automatically at system boot."
+Info "Setup complete. The app is starting and will also start at system boot."
