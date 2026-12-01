@@ -270,6 +270,24 @@ function Verify {
   Info "Node, pnpm, config, payload, and startup task verified"
 }
 
+
+function Start-App {
+  Step "Starting application"
+  try {
+    Start-ScheduledTask -TaskName "ProductionAssistantV3" -ErrorAction Stop
+    Info "Started ProductionAssistantV3 scheduled task"
+  } catch {
+    Info "Could not start scheduled task ($($_.Exception.Message)); launching start script directly"
+    $startScript = Join-Path $InstallRoot "start-v3.ps1"
+    if (Test-Path $startScript) {
+      Start-Process -FilePath "powershell.exe" -ArgumentList "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$startScript`"" -WindowStyle Hidden
+      Info "Launched start-v3.ps1"
+    } else {
+      Info "start-v3.ps1 not found; app will start at next boot"
+    }
+  }
+}
+
 # Main
 if (-not $RepoRoot) { $RepoRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot "..\..")) }
 $RepoRoot = [IO.Path]::GetFullPath($RepoRoot)
@@ -287,5 +305,6 @@ Progress "v3 Setup" 90 "Step 5 of 6" "Startup task"
 Register-StartupTask
 Progress "v3 Setup" 95 "Step 6 of 6" "Verification"
 Verify
+Start-App
 Progress-Done "v3 Setup"
-Info "Setup complete. The app will start automatically at system boot."
+Info "Setup complete. The app is starting now and will also start at system boot."
