@@ -244,6 +244,28 @@ function Install-App {
   Info "Dependencies installed and build completed"
 }
 
+
+function New-AppShortcuts {
+  Step "Shortcuts"
+  $shell = New-Object -ComObject WScript.Shell
+  $url = "http://localhost:5000"
+  $targets = @(
+    (Join-Path ([Environment]::GetFolderPath("Desktop")) "Production Assistant v3.lnk"),
+    (Join-Path ([Environment]::GetFolderPath("StartMenu")) "Programs\Production Assistant v3.lnk")
+  )
+  foreach ($linkPath in $targets) {
+    $dir = Split-Path $linkPath -Parent
+    if (-not (Test-Path $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
+    $shortcut = $shell.CreateShortcut($linkPath)
+    $shortcut.TargetPath = "$env:SystemRoot\System32\cmd.exe"
+    $shortcut.Arguments = "/c start `"`" `"$url`""
+    $shortcut.WorkingDirectory = $InstallRoot
+    $shortcut.Description = "Open Production Assistant v3"
+    $shortcut.Save()
+    Info "Created $linkPath"
+  }
+}
+
 function Register-StartupTask {
   Step "System startup task"
   $startScript = Join-Path $InstallRoot "start-v3.ps1"
@@ -285,6 +307,7 @@ Progress "v3 Setup" 70 "Step 4 of 6" "Application"
 Install-App
 Progress "v3 Setup" 90 "Step 5 of 6" "Startup task"
 Register-StartupTask
+New-AppShortcuts
 Progress "v3 Setup" 95 "Step 6 of 6" "Verification"
 Verify
 Progress-Done "v3 Setup"
