@@ -91,25 +91,54 @@ function Ensure-Pnpm {
   Info "pnpm ready"
 }
 
+function Find-PostgresBin {
+  foreach ($ver in @("18", "17", "16", "15")) {
+    $candidate = "$env:ProgramFiles\PostgreSQL\$ver\bin"
+    if (Test-Path $candidate) { return $candidate }
+  }
+  # Also check common custom locations
+  $extra = Get-ChildItem -Path "$env:ProgramFiles\PostgreSQL" -ErrorAction SilentlyContinue | Where-Object { $_.PSIsContainer }
+  foreach ($dir in $extra) {
+    $candidate = Join-Path $dir.FullName "bin"
+    if (Test-Path (Join-Path $candidate "psql.exe")) { return $candidate }
+  }
+  return $null
+}
+
 function Ensure-Postgres {
   Refresh-Path
   Step "PostgreSQL"
-  $pgBin = $null
-  foreach ($ver in @("17", "16", "15")) {
-    $candidate = "$env:ProgramFiles\PostgreSQL\$ver\bin"
-    if (Test-Path $candidate) { $pgBin = $candidate; break }
-  }
+  $pgBin = Find-PostgresBin
   if (-not $pgBin) {
-    Info "Installing PostgreSQL via winget"
-    if (-not (HasCmd "winget.exe")) { Fail "winget not found; install App Installer then rerun" }
-    & winget install --id PostgreSQL.PostgreSQL --exact --accept-package-agreements --accept-source-agreements --silent
-    Refresh-Path
-    foreach ($ver in @("17", "16", "15")) {
-      $candidate = "$env:ProgramFiles\PostgreSQL\$ver\bin"
-      if (Test-Path $candidate) { $pgBin = $candidate; break }
+    Info "Installing PostgreSQL"
+    $installed = $false
+    if (HasCmd "winget.exe") {
+      # Prefer the winget source and versioned package IDs. Avoid msstore (region/agreement issues).
+      $ids = @("PostgreSQL.PostgreSQL.17", "PostgreSQL.PostgreSQL.16", "PostgreSQL.PostgreSQL.15")
+      foreach ($id in $ids) {
+        Info "Trying winget --id $id --source winget"
+        & winget install --id $id --exact --source winget --accept-package-agreements --accept-source-agreements --silent --disable-interactivity
+        if ($LASTEXITCODE -eq 0) { $installed = $true; break }
+      }
     }
+    if (-not $installed) {
+      Info "winget failed or unavailable; downloading EDB installer"
+      $installer = Join-Path $env:TEMP "postgresql-windows-x64.exe"
+      # Latest 16.x Windows x64 installer (stable, widely available)
+      $url = "https://get.enterprisedb.com/postgresql/postgresql-16.6-1-windows-x64.exe"
+      try {
+        Invoke-WebRequest -Uri $url -OutFile $installer -UseBasicParsing
+        $proc = Start-Process -FilePath $installer -ArgumentList @("--mode", "unattended", "--unattendedmodeui", "none", "--superpassword", "postgres") -Wait -PassThru
+        if ($proc.ExitCode -eq 0) { $installed = $true } else { Info "EDB installer exited $($proc.ExitCode)" }
+      } catch {
+        Info "EDB download/install failed: $($_.Exception.Message)"
+      }
+    }
+    Refresh-Path
+    Start-Sleep -Seconds 5
+    $pgBin = Find-PostgresBin
   }
-  if (-not $pgBin) { Fail "PostgreSQL bin directory not found after install" }
+  if (-not $pgBin) { Fail "PostgreSQL bin directory not found after install. Install PostgreSQL manually then rerun." }
   $env:Path = "$pgBin;$env:Path"
   Info "Using PostgreSQL at $pgBin"
 
