@@ -311,6 +311,48 @@ function Verify {
   Info "Node, pnpm, config, payload, and startup task verified"
 }
 
+
+function Open-Firewall {
+  Step "Firewall"
+  $port = 5000
+  $name = "Production Assistant v3"
+  $existing = Get-NetFirewallRule -DisplayName $name -ErrorAction SilentlyContinue
+  if ($existing) {
+    Info "Firewall rule already exists"
+    return
+  }
+  try {
+    New-NetFirewallRule -DisplayName $name -Direction Inbound -Protocol TCP -LocalPort $port -Action Allow -ErrorAction Stop | Out-Null
+    Info "Opened inbound TCP $port"
+  } catch {
+    Info "Could not create firewall rule ($($_.Exception.Message)). Other devices may not connect."
+  }
+}
+
+function Show-LanUrl {
+  Step "Network address"
+  $ips = Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue |
+    Where-Object { $_.IPAddress -notlike '127.*' -and $_.PrefixOrigin -ne 'WellKnown' } |
+    Select-Object -ExpandProperty IPAddress
+  if (-not $ips) {
+    Info "No LAN IP found. Other devices cannot reach this machine yet."
+    return
+  }
+  $urlFile = Join-Path $InstallRoot "LAN-URL.txt"
+  $lines = @("Production Assistant v3 is available at:")
+  foreach ($ip in $ips) {
+    $url = "http://${ip}:5000"
+    $lines += "  $url"
+    Info "LAN URL: $url"
+  }
+  $lines += ""
+  $lines += "On a phone or tablet (same Wi-Fi):"
+  $lines += "  Android Chrome: menu -> Add to Home screen"
+  $lines += "  iOS Safari: Share -> Add to Home Screen"
+  Set-Content -LiteralPath $urlFile -Value ($lines -join "`r`n") -Encoding UTF8
+  Info "Wrote $urlFile"
+}
+
 # Main
 if (-not $RepoRoot) { $RepoRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot "..\..")) }
 $RepoRoot = [IO.Path]::GetFullPath($RepoRoot)
@@ -330,6 +372,8 @@ Install-Launchers
 New-AppShortcuts
 Progress "v3 Setup" 95 "Step 6 of 6" "Verification"
 Verify
+Open-Firewall
+Show-LanUrl
 # Start the app and open the browser (same as clicking the shortcut)
 try {
   Start-ScheduledTask -TaskName "ProductionAssistantV3" -ErrorAction Stop
@@ -346,3 +390,4 @@ if (Test-Path $run) {
 }
 Progress-Done "v3 Setup"
 Info "Setup complete. The app is starting and will also start at system boot."
+Info "Other devices on the same network can use the URL in C:\\runcalc\\v3\\LAN-URL.txt"
