@@ -269,6 +269,8 @@ function New-AppShortcuts {
   $run = Join-Path $InstallRoot "run.ps1"
   $args = "-NoProfile -ExecutionPolicy RemoteSigned -File `"$run`""
   $locations = @(
+    (Join-Path ([Environment]::GetFolderPath("CommonDesktopDirectory")) "Production Assistant v3.lnk"),
+    (Join-Path ([Environment]::GetFolderPath("CommonStartMenu")) "Programs\Production Assistant v3.lnk"),
     (Join-Path ([Environment]::GetFolderPath("Desktop")) "Production Assistant v3.lnk"),
     (Join-Path ([Environment]::GetFolderPath("StartMenu")) "Programs\Production Assistant v3.lnk")
   )
