@@ -798,6 +798,11 @@ fi
   GRANT EXECUTE ON FUNCTION v3.apply_production_schedule_command(uuid, uuid, date, text, text, bigint, jsonb) TO v3_api_test;
   GRANT EXECUTE ON FUNCTION v3.list_schedule_run_templates(uuid) TO v3_api_test;
 " >/dev/null
+# Slice 6: production-conversion coverage (v1 computeWarehouseCoverage port).
+"${PSQL[@]}" -f "$ROOT/db/0035-production-conversion-coverage.sql" >/dev/null
+"${PSQL[@]}" -c "
+  GRANT EXECUTE ON FUNCTION v3.resolve_ingredient_code(uuid, text) TO v3_api_test;
+" >/dev/null
 "${PSQL[@]}" -c "
   GRANT EXECUTE ON FUNCTION v3.list_active_runs(uuid, integer) TO v3_api_test;
   GRANT EXECUTE ON FUNCTION v3.run_list_version(uuid) TO v3_api_test;
@@ -1035,6 +1040,8 @@ fi
 "${PSQL[@]}" -f "$ROOT/db/0034-qc-upcoming-planning.test.sql" >/dev/null
 "${PSQL[@]}" -f "$ROOT/db/0034-qc-upcoming-planning.test.sql" >/dev/null
 "${PSQL[@]}" -f "$ROOT/db/supported-upgrade-rehearsal.test.sql"
+# Slice 6: production-conversion coverage transaction test.
+"${PSQL[@]}" -f "$ROOT/db/0035-production-conversion-coverage.test.sql" >/dev/null
 ACCOUNT_FUNCTION_PRIVILEGES="$("${PSQL[@]}" -c "
   SET ROLE v3_api_test;
   SELECT has_function_privilege(current_user,
