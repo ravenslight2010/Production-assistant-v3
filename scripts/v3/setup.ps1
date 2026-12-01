@@ -36,6 +36,20 @@ function Info([string]$Message) { Log "    $Message" }
 function Fail([string]$Message) { Log "FAIL: $Message"; throw $Message }
 function HasCmd([string]$Name) { return [bool](Get-Command $Name -ErrorAction SilentlyContinue) }
 
+function Progress([string]$Activity, [int]$Percent, [string]$Status = "", [string]$Current = "") {
+  $params = @{
+    Activity = $Activity
+    PercentComplete = $Percent
+  }
+  if ($Status) { $params.Status = $Status }
+  if ($Current) { $params.CurrentOperation = $Current }
+  Write-Progress @params
+}
+function Progress-Done([string]$Activity) {
+  Write-Progress -Activity $Activity -Completed
+}
+
+
 function Refresh-Path {
   $machine = [Environment]::GetEnvironmentVariable("Path", "Machine")
   $user = [Environment]::GetEnvironmentVariable("Path", "User")
@@ -117,8 +131,23 @@ function Ensure-Postgres {
       $ids = @("PostgreSQL.PostgreSQL.17", "PostgreSQL.PostgreSQL.16", "PostgreSQL.PostgreSQL.15")
       foreach ($id in $ids) {
         Info "Trying winget --id $id --source winget"
-        & winget install --id $id --exact --source winget --accept-package-agreements --accept-source-agreements --silent --disable-interactivity
-        if ($LASTEXITCODE -eq 0) { $installed = $true; break }
+        $psi = New-Object System.Diagnostics.ProcessStartInfo
+        $psi.FileName = "winget"
+        $psi.Arguments = "install --id $id --exact --source winget --accept-package-agreements --accept-source-agreements --silent --disable-interactivity"
+        $psi.UseShellExecute = $false
+        $psi.RedirectStandardOutput = $true
+        $psi.RedirectStandardError = $true
+        $proc = [System.Diagnostics.Process]::Start($psi)
+        $tick = 0
+        while (-not $proc.HasExited) {
+          $tick = ($tick + 3) % 100
+          $elapsed = [int]$proc.TotalProcessorTime.TotalSeconds
+          Progress "Installing PostgreSQL" $tick "winget $id" "Still working... ($elapsed s) — this can take several minutes"
+          Start-Sleep -Milliseconds 800
+        }
+        $proc.WaitForExit()
+        Progress-Done "Installing PostgreSQL"
+        if ($proc.ExitCode -eq 0) { $installed = $true; break }
       }
     }
     if (-not $installed) {
@@ -128,7 +157,15 @@ function Ensure-Postgres {
       $url = "https://get.enterprisedb.com/postgresql/postgresql-16.6-1-windows-x64.exe"
       try {
         Invoke-WebRequest -Uri $url -OutFile $installer -UseBasicParsing
-        $proc = Start-Process -FilePath $installer -ArgumentList @("--mode", "unattended", "--unattendedmodeui", "none", "--superpassword", "postgres") -Wait -PassThru
+        $proc = Start-Process -FilePath $installer -ArgumentList @("--mode", "unattended", "--unattendedmodeui", "none", "--superpassword", "postgres") -PassThru
+        $tick = 0
+        while (-not $proc.HasExited) {
+          $tick = ($tick + 2) % 100
+          Progress "Installing PostgreSQL" $tick "EDB installer" "Still working... — this can take several minutes"
+          Start-Sleep -Milliseconds 1000
+        }
+        $proc.WaitForExit()
+        Progress-Done "Installing PostgreSQL"
         if ($proc.ExitCode -eq 0) { $installed = $true } else { Info "EDB installer exited $($proc.ExitCode)" }
       } catch {
         Info "EDB download/install failed: $($_.Exception.Message)"
@@ -238,10 +275,17 @@ if (-not $RepoRoot) { $RepoRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoo
 $RepoRoot = [IO.Path]::GetFullPath($RepoRoot)
 if (-not (Test-Path (Join-Path $RepoRoot "package.json"))) { Fail "Invalid source at $RepoRoot" }
 
+Progress "v3 Setup" 5 "Step 1 of 6" "Node.js"
 Ensure-Node
+Progress "v3 Setup" 20 "Step 2 of 6" "pnpm"
 Ensure-Pnpm
+Progress "v3 Setup" 35 "Step 3 of 6" "PostgreSQL"
 Ensure-Postgres
+Progress "v3 Setup" 70 "Step 4 of 6" "Application"
 Install-App
+Progress "v3 Setup" 90 "Step 5 of 6" "Startup task"
 Register-StartupTask
+Progress "v3 Setup" 95 "Step 6 of 6" "Verification"
 Verify
+Progress-Done "v3 Setup"
 Info "Setup complete. The app will start automatically at system boot."
