@@ -5,8 +5,8 @@ Windows one-click installer that sets up everything v3 needs to run on a product
 ## Current pin
 `Get-V3.cmd` installs immutable source:
 
-- Commit: `30c16c4e454736f1d7a80102105d71b55b215b1a`
-- Archive SHA-256: `82256cb78dba1ca9196424fcdea69cd78f2fabcc2afbbfb2620328091ac3d0e6`
+- Commit: `04d707bd5af7270d5a6defe696021ddc691fa29b`
+- Archive SHA-256: `939b7bfdb94a38dc7b29163dfba9ae23788994833ffab4176b255cfdec7947ce`
 
 ## How to run
 Double-click `Get-V3.cmd` (or run it from an elevated prompt). It:
